@@ -4,6 +4,7 @@ from peeky.metrics import SensorSnapshot
 from peeky.overlay.text import (
     MISSING,
     OverlayRow,
+    fmt_fps,
     fmt_gb,
     fmt_mhz,
     fmt_percent,
@@ -39,7 +40,9 @@ def test_used_total() -> None:
 
 def test_empty_snapshot_shows_only_dashes() -> None:
     text = overlay_text(SensorSnapshot())
-    assert text.title == "Peeky"
+    assert text.process == "Peeky"
+    assert text.fps == MISSING
+    assert text.gpu_name == MISSING
     assert all(row.value == MISSING for row in text.rows)
 
 
@@ -57,7 +60,7 @@ def test_full_snapshot_rows() -> None:
         ram_total_gb=27.667,
     )
     text = overlay_text(snapshot)
-    assert text.title == "AMD Radeon 780M Graphics"
+    assert text.gpu_name == "AMD Radeon 780M Graphics"
     assert text.rows == (
         OverlayRow("CPU", "14 %  —"),
         OverlayRow("GPU", "5 %  56 °C  800 MHz"),
@@ -85,9 +88,23 @@ def test_stale_snapshot_shows_dashes() -> None:
     snapshot = SensorSnapshot(gpu_name="RTX 4070", cpu_load_percent=50.0, timestamp=100.0)
     assert overlay_text(snapshot, now=102.9).rows[0].value == "50 %  —"
     stale = overlay_text(snapshot, now=103.1)
-    assert stale.title == "Peeky"
+    assert stale.gpu_name == MISSING
     assert all(row.value == MISSING for row in stale.rows)
 
 
 def test_is_stale_without_timestamp_is_false() -> None:
     assert not is_stale(SensorSnapshot(), now=1e9)
+
+
+@pytest.mark.parametrize(
+    ("fps", "text"),
+    [(None, "—"), (144.4, "144"), (59.6, "60"), (9.94, "9,9"), (0.5, "0,5"), (float("nan"), "—")],
+)
+def test_fmt_fps(fps: float | None, text: str) -> None:
+    assert fmt_fps(fps) == text
+
+
+def test_process_and_fps_on_tile() -> None:
+    text = overlay_text(SensorSnapshot(), process="Game.exe", fps=143.7)
+    assert text.process == "Game.exe"
+    assert text.fps == "144"

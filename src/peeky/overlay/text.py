@@ -70,11 +70,20 @@ class OverlayRow:
     value: str
 
 
+def fmt_fps(value: float | None) -> str:
+    """FPS without unit: whole numbers, one decimal below 10 ("0,5"), "—" if missing."""
+    if value is not None and math.isfinite(value) and value < 9.95:
+        return _number(value, 1)
+    return _number(value, 0)
+
+
 @dataclass(frozen=True, slots=True)
 class OverlayText:
     """Everything the tile shows, already as text."""
 
-    title: str
+    process: str  # target process name, "Peeky" while there is none
+    fps: str  # number only; the window draws the unit "FPS" next to it
+    gpu_name: str
     rows: tuple[OverlayRow, ...]
 
 
@@ -83,14 +92,22 @@ def is_stale(snapshot: SensorSnapshot, now: float, stale_after_s: float = STALE_
     return snapshot.timestamp is not None and now - snapshot.timestamp > stale_after_s
 
 
-def overlay_text(snapshot: SensorSnapshot, now: float | None = None) -> OverlayText:
-    """Turn a sensor snapshot into the tile's title and rows.
+def overlay_text(
+    snapshot: SensorSnapshot,
+    now: float | None = None,
+    process: str | None = None,
+    fps: float | None = None,
+) -> OverlayText:
+    """Turn sensor values, target process and FPS into the tile's text.
 
     With ``now`` given, a stale snapshot is shown as all "—" rather than as old values.
+    ``fps`` is already ``None`` when no frames arrived (see ``metrics.live_fps``).
     """
     s = SensorSnapshot() if now is not None and is_stale(snapshot, now) else snapshot
     return OverlayText(
-        title=s.gpu_name or "Peeky",
+        process=process or "Peeky",
+        fps=fmt_fps(fps),
+        gpu_name=s.gpu_name or MISSING,
         rows=(
             OverlayRow("CPU", _join(fmt_percent(s.cpu_load_percent), fmt_temp(s.cpu_temp_c))),
             OverlayRow(

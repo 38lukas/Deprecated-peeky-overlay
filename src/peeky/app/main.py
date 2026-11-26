@@ -9,6 +9,7 @@ from loguru import logger
 from PySide6.QtWidgets import QApplication
 
 from peeky.app.logs import setup_logging
+from peeky.capture import FrameCapture
 from peeky.overlay import OverlayWindow
 from peeky.sensors import SensorThread
 
@@ -30,7 +31,12 @@ def main() -> None:
     sensor_thread.start()
     app.aboutToQuit.connect(sensor_thread.stop)
 
-    overlay = OverlayWindow(snapshot_source=sensor_thread.snapshot)
+    # Pinned process name comes from the settings once they exist (M4).
+    frame_capture = FrameCapture()
+    frame_capture.start()
+    app.aboutToQuit.connect(frame_capture.stop)
+
+    overlay = OverlayWindow(snapshot_source=sensor_thread.snapshot, frame_source=frame_capture)
     overlay.show()
     logger.info("Overlay shown at ({}, {})", overlay.x(), overlay.y())
 

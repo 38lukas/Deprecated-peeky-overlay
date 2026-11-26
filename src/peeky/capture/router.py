@@ -1,0 +1,80 @@
+"""Routes PresentMon rows into the frame ring buffer (M2.6).
+
+``on_row`` runs on the PresentMon reader thread, ``on_foreground`` on the foreground
+watcher thread, ``status`` on the UI thread; one lock serialises them. Only frames of
+the target process's chosen swap chain reach the ring. A new target or a new swap chain
+clears the ring, so FPS never mix two sources.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from loguru import logger
+
+from peeky.capture.parser import PresentRow
+from peeky.capture.target import SwapChainPicker, TargetSelector
+from peeky.metrics import FrameSample, RingBuffer
+from peeky.sensors.system import ForegroundProcess
+
+
+@dataclass(frozen=True, slots=True)
+class CaptureStatus:
+    """What the overlay needs besides the frames themselves."""
+
+    target_name: str | None  # process name of the target, ``None`` = no target yet
+    last_frame_at: float | None  # router clock (monotonic) of the newest accepted frame
+
+
+class FrameRouter:
+    def __init__(
+        self,
+        ring: RingBuffer[FrameSample],
+        selector: TargetSelector,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._ring = ring
+        self._selector = selector
+        self._picker = SwapChainPicker()
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._target_name: str | None = None
+        self._last_frame_at: float | None = None
+
+    def on_foreground(self, process: ForegroundProcess | None) -> None:
+        with self._lock:
+            if self._selector.on_foreground(process):
+                target = self._selector.target
+                assert target is not None
+                self._switch_target(target.name)
+                logger.info("Target process: {} (pid {})", target.name, target.pid)
+
+    def on_row(self, row: PresentRow) -> None:
+        with self._lock:
+            accepted, changed = self._selector.accept_row(row.application, row.process_id)
+            if changed:
+                self._switch_target(row.application)
+                logger.info("Pinned target process: {} (pid {})", row.application, row.process_id)
+            if not accepted:
+                return
+            if self._target_name is None:
+                self._target_name = row.application  # foreground name was unreadable
+            if self._picker.add(row.swap_chain, row.frame.timestamp_s):
+                self._ring.clear()
+                logger.info("Switched to swap chain {}", row.swap_chain)
+            if row.swap_chain == self._picker.current:
+                self._ring.append(row.frame)
+                self._last_frame_at = self._clock()
+
+    def status(self) -> CaptureStatus:
+        with self._lock:
+            return CaptureStatus(self._target_name, self._last_frame_at)
+
+    def _switch_target(self, name: str | None) -> None:
+        self._ring.clear()
+        self._picker.reset()
+        self._target_name = name
+        self._last_frame_at = None

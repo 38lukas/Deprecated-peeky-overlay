@@ -82,10 +82,10 @@ Jedes Modul ist ein **Ordner** unter `src/peeky/`, auch solange es noch leer ist
 ```
 src/peeky/
   app/          main.py · logs.py · paths.py
-  metrics/      snapshot.py · (M2) frames.py, fps.py · (M3) lows.py, stutter.py, bound.py · (M5) summary.py · (M8) blur.py
+  metrics/      snapshot.py · frames.py · ring.py · fps.py · (M3) lows.py, stutter.py, bound.py · (M5) summary.py · (M8) blur.py
   sensors/      system.py · lhm.py · thread.py
   overlay/      text.py · window.py · (M3) graph.py · (M4) layouts.py
-  capture/      (M2) parser.py, presentmon.py, target.py
+  capture/      parser.py · presentmon.py · target.py · router.py · session.py
   settings/     (M4) model.py, store.py · (M7) profiles.py
   hotkeys/      (M4)
   tray/         (M4)
@@ -163,9 +163,9 @@ Gilt für jede Aufgabe:
 **Ziel:** Das Overlay zeigt echte Hardwarewerte.
 
 - [x] M1.1 `metrics/`: Datenobjekt `SensorSnapshot` (frozen dataclass): CPU-Last, CPU-Temperatur, GPU-Name, GPU-Last, GPU-Temperatur, GPU-Takt, VRAM belegt, VRAM gesamt, RAM belegt, RAM gesamt, Zeitstempel. Alle Messwerte `float | None`. Fehlende Werte sind `None`, nie eine erfundene 0.
-  - Umgesetzt: Felder tragen die Einheit im Namen (`cpu_load_percent`, `gpu_temp_c`, `gpu_clock_mhz`, `vram_used_gb`, `ram_total_gb` …). VRAM und RAM in GB, also rechnet der Sensorteil die MB-Werte von LHM um. `gpu_name` ist `str | None`. `timestamp` ist `time.monotonic()` in Sekunden. Alle Felder sind standardmäßig `None`, `SensorSnapshot()` ist also der leere Snapshot für M1.4. Tests in `tests/test_metrics.py`.
+  - Umgesetzt: Felder tragen die Einheit im Namen (`cpu_load_percent`, `gpu_temp_c`, `gpu_clock_mhz`, `vram_used_gb`, `ram_total_gb` …). VRAM und RAM in GB, also rechnet der Sensorteil die MB-Werte von LHM um. `gpu_name` ist `str | None`. `timestamp` ist `time.monotonic()` in Sekunden. Alle Felder sind standardmäßig `None`, `SensorSnapshot()` ist also der leere Snapshot für M1.4. Tests in `tests/metrics/test_snapshot.py`.
 - [x] M1.2 `sensors/`, psutil-Teil: CPU-Last, RAM belegt/gesamt. Vordergrundprozess über `GetForegroundWindow` + `GetWindowThreadProcessId` (pywin32), dann `psutil.Process`.
-  - Umgesetzt: Klasse `PsutilSensors` (`cpu_load_percent()`, `ram_gb()` → (belegt, gesamt)) und Funktion `foreground_process()` → `ForegroundProcess(pid, name)` oder `None`. Der Konstruktor ruft `psutil.cpu_percent()` einmal vorab auf, weil dieser erste Aufruf immer 0,0 liefert. RAM belegt = gesamt − verfügbar (wie im Task-Manager). GB = 1024³ Byte. Ist der Name nicht lesbar, bleibt die PID erhalten und `name` ist `None`. Tests in `tests/test_sensors_psutil.py`.
+  - Umgesetzt: Klasse `PsutilSensors` (`cpu_load_percent()`, `ram_gb()` → (belegt, gesamt)) und Funktion `foreground_process()` → `ForegroundProcess(pid, name)` oder `None`. Der Konstruktor ruft `psutil.cpu_percent()` einmal vorab auf, weil dieser erste Aufruf immer 0,0 liefert. RAM belegt = gesamt − verfügbar (wie im Task-Manager). GB = 1024³ Byte. Ist der Name nicht lesbar, bleibt die PID erhalten und `name` ist `None`. Tests in `tests/sensors/test_system.py`.
 - [x] M1.3 `sensors/`, LHM-Teil: `clr.AddReference` auf `vendor/LibreHardwareMonitorLib.dll` (zur Laufzeit relativ zu `sys._MEIPASS` bzw. Projektwurzel auflösen). `Computer` mit CPU, GPU, Memory öffnen, jede Sekunde `Update()` auf Hardware und Unterkomponenten. Sensoren nach `SensorType` und Namen wählen. CPU-Temperatur 0 gilt als fehlend. Gefundene Sensornamen einmal loggen.
   - Umgesetzt: `LhmSensors` (`open()`, `read()`, `close()`) übersetzt den .NET-Sensorbaum in einfache `SensorReading`-Objekte. Die Auswahl macht die reine Funktion `pick_lhm_values()` und liefert `LhmValues`, deren Felder wie in `SensorSnapshot` heißen. `read()` ruft genau einmal `Update()` auf, den Sekundentakt übernimmt M1.4. Scheitert das Laden, wirft `open()` `LhmUnavailable` mit Grund; `read()` liefert dann leere Werte.
   - Auswahl:
@@ -179,7 +179,7 @@ Gilt für jede Aufgabe:
     - Die AMD-iGPU (Radeon 780M) hat keine `GPU Core`-Temperatur. Deshalb wird die erste andere GPU-Temperatur genommen, nicht aber Hot Spot oder Speicher (dort `GPU VR SoC`).
     - RAM kommt weiter aus psutil (M1.2), LHM-Memory ist nur geöffnet.
     - In der Exe wird `vendor/` unter `sys._MEIPASS/vendor` erwartet; M6.1 muss die Dateien dorthin packen.
-  - Tests in `tests/test_sensors_lhm.py`, mit echten Sensornamen aus einem Lauf auf dem Ryzen 7 PRO 8840HS.
+  - Tests in `tests/sensors/test_lhm.py`, mit echten Sensornamen aus einem Lauf auf dem Ryzen 7 PRO 8840HS.
   - **Offen, mit dedizierter GPU prüfen (spätestens M2/M3):**
     - GPUs werden nach Namen gruppiert. Zwei baugleiche Karten verschmelzen zu einer, ihre Werte mischen sich.
     - Meldet eine iGPU viel reservierten Speicher und die dGPU keinen `GPU Memory Total`, gewinnt die iGPU. Bei einem Gaming-Laptop wäre das die falsche Karte.
@@ -191,15 +191,15 @@ Gilt für jede Aufgabe:
     - Fehler beim Einrichten (psutil, LHM-Konstruktor, unerwartete Fehler in `open()`) landen im Log statt nur auf stderr, das in der Exe fehlt.
     - `start()` nach `stop()` funktioniert. Ein zweiter Thread startet nicht, solange der alte noch läuft.
     - `app/main.py` beendet Peeky bei Strg+C über `app.quit()`. So laufen `aboutToQuit` und `Close()` wirklich (getestet).
-  - Tests in `tests/test_sensors_thread.py`.
+  - Tests in `tests/sensors/test_thread.py`.
 - [x] M1.5 Overlay: Kachel per `QPainter`, `QTimer` mit 20 Hz liest das Snapshot und ruft `update()`. Fehlende Werte als „—“.
   - Umgesetzt: Die Formatierung steht als reine Logik in `overlay/text.py` (ohne Qt). `overlay_text(snapshot)` liefert Titel und Zeilen. Deutsche Schreibweise mit Dezimalkomma und Leerzeichen vor der Einheit („2,2 / 4,0 GB“, „42 %“). Ein gemessenes 0 bleibt „0 %“, nur `None` wird „—“. `OverlayWindow(snapshot_source=…)` holt sich die Werte selbst im 20-Hz-Timer und ruft `update()` nur, wenn sich der Text geändert hat. Kachel: GPU-Name als Titel (sonst „Peeky“, zu lange Namen mit „…“), Zeilen CPU (Last, Temperatur), GPU (Last, Temperatur, Takt), VRAM, RAM.
   - Nach Review:
     - NaN und ±inf werden „—“, „-0“ wird „0“.
     - **Zusatz:** Ist ein Snapshot älter als 3 s (`STALE_AFTER_S`, also Sensorthread tot oder hängend), zeigt das Overlay „—“ statt alter Werte als wären sie aktuell.
-  - Tests: `tests/test_sensors_format.py` (Formatierung) und `tests/test_overlay.py` (Timer, Aktualisierung, Zeichnen ohne sichtbares Fenster).
+  - Tests: `tests/overlay/test_text.py` (Formatierung) und `tests/overlay/test_window.py` (Timer, Aktualisierung, Zeichnen ohne sichtbares Fenster).
 
-**Tests:** `tests/test_sensors_format.py`: Formatierung von `None` → „—“, Einheiten (°C, %, GB, MHz).
+**Tests:** `tests/overlay/test_text.py`: Formatierung von `None` → „—“, Einheiten (°C, %, GB, MHz).
 
 **Fertig, wenn** (du prüfst, Konsole als Administrator):
 - Last und RAM ändern sich unter Last.
@@ -212,15 +212,54 @@ Gilt für jede Aufgabe:
 
 **Ziel:** FPS und Name des Spiels im Vordergrund.
 
-- [ ] M2.1 `metrics/`: Datenobjekt `FrameSample` (Zeitstempel, Frametime in ms, optional GPU-Busy in ms, optional Sync-Intervall, optional Present-Modus, optional PC-Latenz). Ringpuffer-Klasse mit fester Kapazität.
-- [ ] M2.2 `metrics/`: `fps_last_second(frametimes)` – die neuesten Frametimes rückwärts aufsummieren, bis 1000 ms erreicht sind; FPS = Anzahl × 1000 / Summe. *(Korrektur: nicht nach Ankunftszeit zählen, weil die stdout-Pipe Zeilen in Schüben liefert.)*
-- [ ] M2.3 `capture/`, CSV-Parser nach Spaltennamen. Pflicht: `Application`, `ProcessID`, `SwapChainAddress`, Frametime (`MsBetweenPresents`, Aliase `msBetweenPresents`, `FrameTime`). Optional, wenn vorhanden: `SyncInterval`, `PresentMode`, `MsGPUBusy` (Alias `GPUBusy`), `MsPCLatency` (Alias `PCLatency`). `NA` und Frametimes ≤ 0 verwerfen. Den echten Header einmal loggen.
-- [ ] M2.4 `tests/test_capture.py`: feste Headerzeile im aktuellen Format und eine mit Alias `FrameTime` liefern dieselbe Frametime; `NA`-Zeile liefert nichts; fehlende optionale Spalten ergeben `None`. PresentMon wird dafür nicht gestartet.
-- [ ] M2.5 PresentMon als Kindprozess: `PresentMon.exe --output_stdout --no_console_stats --session_name Peeky --stop_existing_session`, `CREATE_NO_WINDOW`, `bufsize=1`, Text-Modus. Lesethread Zeile für Zeile. Beim Beenden `terminate`, 2 s warten, sonst `kill`. Stirbt PresentMon unerwartet: loggen, nach 5 s einmal neu starten.
-- [ ] M2.6 Zielprozess: alle 250 ms Vordergrundfenster. Ausgeschlossen: `dwm.exe`, `csrss.exe`, `explorer.exe`, `ApplicationFrameHost.exe`, `TextInputHost.exe`, `ShellExperienceHost.exe`, `Peeky.exe`, eigener Python-Prozess. Bei mehreren Swapchains die mit den meisten Zeilen der letzten Sekunde. Prozesswechsel leert das FPS-Fenster. Ist zwei Sekunden lang kein spielbares Fenster vorn, bleibt der letzte Spielprozess stehen. Optionales Einstellungsfeld nagelt einen Prozessnamen fest.
+- [x] M2.1 `metrics/`: Datenobjekt `FrameSample` (Zeitstempel, Frametime in ms, optional GPU-Busy in ms, optional Sync-Intervall, optional Present-Modus, optional PC-Latenz). Ringpuffer-Klasse mit fester Kapazität.
+  - Umgesetzt:
+    - `metrics/frames.py`: `FrameSample` (frozen) mit den Feldern `timestamp_s`, `frametime_ms`, `gpu_busy_ms`, `sync_interval`, `present_mode`, `pc_latency_ms`. Die optionalen Felder sind `None`, wenn die Spalte fehlt.
+    - `metrics/ring.py`: generischer `RingBuffer[T]` auf einer festen Liste. Er hat `append`, `extend` (ein Schub Zeilen unter einer Sperre), `latest(n)` (die neuesten n, älteste zuerst, als Kopie), `clear()` (für den Prozesswechsel in M2.6) und `len()`. Er ist threadsicher über einen `Lock`, weil der Lesethread schreibt und der 20-Hz-Timer liest.
+  - Tests in `tests/metrics/test_frames.py` und `tests/metrics/test_ring.py`. Dabei auch der Fall aus M3, dass der älteste Eintrag überschrieben wird, und ein Test mit gleichzeitigem Schreiben und Lesen.
+- [x] M2.2 `metrics/`: `fps_last_second(frametimes)` – die neuesten Frametimes rückwärts aufsummieren, bis 1000 ms erreicht sind; FPS = Anzahl × 1000 / Summe. *(Korrektur: nicht nach Ankunftszeit zählen, weil die stdout-Pipe Zeilen in Schüben liefert.)*
+  - Umgesetzt:
+    - `metrics/fps.py`: Das Bild, das die 1000 ms überschreitet, zählt mit. Bei weniger als einer Sekunde Daten zählen die vorhandenen Bilder.
+    - Fenstergröße einstellbar (`window_ms`), Eingabe älteste zuerst wie aus `RingBuffer.latest()`.
+    - Frametimes ≤ 0, NaN und inf werden übersprungen, als zweite Sicherung nach dem Parser.
+  - Tests in `tests/metrics/test_fps.py`.
+- [x] M2.3 `capture/`, CSV-Parser nach Spaltennamen. Pflicht: `Application`, `ProcessID`, `SwapChainAddress`, Frametime (`MsBetweenPresents`, Aliase `msBetweenPresents`, `FrameTime`). Optional, wenn vorhanden: `SyncInterval`, `PresentMode`, `MsGPUBusy` (Alias `GPUBusy`), `MsPCLatency` (Alias `PCLatency`). `NA` und Frametimes ≤ 0 verwerfen. Den echten Header einmal loggen.
+  - Umgesetzt:
+    - `capture/parser.py`: `CsvLayout.from_header(zeile)` sucht die Spalten nach Namen und loggt den echten Header und die gewählten Spalten. `layout.parse(zeile)` liefert `PresentRow` (Application, ProcessID, SwapChain, `FrameSample`) oder `None`.
+    - Verworfen werden: falsche Spaltenzahl, `NA`, Frametime ≤ 0, NaN/inf, unlesbare Prozess-ID und wiederholte Header.
+    - Anwendungsnamen mit Komma in Anführungszeichen werden über das `csv`-Modul gelesen, aber nur dann; sonst reicht schnelles `split`.
+    - Etwa 3 µs pro Zeile.
+  - **Abweichung:** Zusätzlich ist eine **Zeitspalte Pflicht**, weil `FrameSample` einen Zeitstempel braucht. Gesucht wird `CPUStartTime` (2.x), `CPUStartTimeInSeconds` oder `TimeInSeconds` (1.x) in Sekunden, sonst `CPUStartTimeInMs` oder `TimeInMs` in Millisekunden, die umgerechnet werden.
+  - **Noch zu prüfen:** Alle Spaltennamen stehen als Text in `PresentMon.exe` 2.4.1. Ein echter Lauf war ohne Administratorrechte nicht möglich („access denied“). Die Reihenfolge im Testheader ist geraten, für den Parser spielt sie keine Rolle. Beim ersten Lauf als Administrator den geloggten Header (`PresentMon header: …`) prüfen.
+- [x] M2.4 `tests/capture/test_parser.py`: feste Headerzeile im aktuellen Format und eine mit Alias `FrameTime` liefern dieselbe Frametime; `NA`-Zeile liefert nichts; fehlende optionale Spalten ergeben `None`. PresentMon wird dafür nicht gestartet.
+  - Umgesetzt zusammen mit M2.3. Weitere Fälle: v1-Namen und kleingeschriebene Aliase, Zeit in ms, BOM/CRLF, Header ohne Frametime → `HeaderError`, Name mit Komma, unbrauchbare Frametimes.
+- [x] M2.5 PresentMon als Kindprozess: `PresentMon.exe --output_stdout --no_console_stats --session_name Peeky --stop_existing_session`, `CREATE_NO_WINDOW`, `bufsize=1`, Text-Modus. Lesethread Zeile für Zeile. Beim Beenden `terminate`, 2 s warten, sonst `kill`. Stirbt PresentMon unerwartet: loggen, nach 5 s einmal neu starten.
+  - Umgesetzt in `capture/presentmon.py`: `PresentMonProcess(on_row)` mit `start()` und `stop()`.
+    - Lesethread `peeky-presentmon`: Er liest die erste brauchbare Zeile als Header, jede weitere über den Parser, und ruft für jede gültige Zeile `on_row(row)` auf (im Lesethread, kein Qt).
+    - stderr wird in einem eigenen kleinen Thread Zeile für Zeile als Warnung geloggt (z. B. „access denied“).
+    - `start()` liefert `False` mit Logfehler, wenn `PresentMon.exe` fehlt.
+    - Ein Fehler im Callback stoppt das Lesen nicht.
+  - **Auslegung „einmal neu starten“:** Nach dem ersten unerwarteten Ende wird nach 5 s neu gestartet. Endet auch dieser Lauf, gibt Peeky auf (Logfehler). Lief ein Prozess mindestens 60 s stabil, ist beim nächsten Absturz wieder ein Neustart erlaubt. So kostet ein einzelner Aussetzer in einer langen Sitzung nicht die FPS-Anzeige.
+  - **Zusatz:** PresentMon läuft in einem Windows-Job-Objekt mit `KILL_ON_JOB_CLOSE`. Stürzt Peeky ab oder wird es hart beendet, beendet Windows PresentMon mit, statt es verwaist weiterlaufen zu lassen.
+  - Ohne Administratorrechte getestet: PresentMon meldet „access denied“ (Exit-Code 6), Peeky startet einmal neu und gibt dann auf. Idee für später: Exit-Code 6 erkennen, sofort aufhören und „Als Administrator starten“ melden.
+  - Noch nicht in `app/main.py` eingebunden. Das kommt mit M2.6/M2.7, wenn es einen Abnehmer für die Zeilen gibt.
+  - Tests in `tests/capture/test_presentmon.py` mit einem falschen PresentMon (`tests/capture/fake_presentmon.py`), das schreibt, hängt, stirbt oder „access denied“ meldet.
+- [x] M2.6 Zielprozess: alle 250 ms Vordergrundfenster. Ausgeschlossen: `dwm.exe`, `csrss.exe`, `explorer.exe`, `ApplicationFrameHost.exe`, `TextInputHost.exe`, `ShellExperienceHost.exe`, `Peeky.exe`, eigener Python-Prozess. Bei mehreren Swapchains die mit den meisten Zeilen der letzten Sekunde. Prozesswechsel leert das FPS-Fenster. Ist zwei Sekunden lang kein spielbares Fenster vorn, bleibt der letzte Spielprozess stehen. Optionales Einstellungsfeld nagelt einen Prozessnamen fest.
+  - Umgesetzt, aufgeteilt in drei Dateien:
+    - `capture/target.py` (rein): `is_playable`, `TargetSelector` (Ziel aus dem Vordergrund oder festgenagelter Name) und `SwapChainPicker`. Er zählt Bilder je Swapchain über die letzte Sekunde nach PresentMon-Zeitstempeln. Gewechselt wird nur bei echt mehr Bildern, das verhindert Hin- und Herspringen. Springt die PresentMon-Zeit zurück (Neustart), wird zurückgesetzt.
+    - `capture/router.py`: `FrameRouter` legt nur Bilder der gewählten Swapchain des Zielprozesses in den Ring. Ein Lock schützt ihn für Lesethread, Vordergrund-Thread und UI. `status()` liefert Zielname und Zeitpunkt des letzten Bildes für M2.7.
+    - `capture/session.py`: `FrameCapture` verbindet PresentMon, den Vordergrund-Thread `peeky-foreground` (alle 250 ms), Router und Ring (10 000 Bilder, genug für die 0,1%-Low in M3).
+    - `app/main.py` startet `FrameCapture` und stoppt es über `aboutToQuit`.
+  - **Auslegung der 2-s-Regel:** Ausgeschlossene Fenster (Desktop, Taskleiste, Peeky, eigener Prozess) ändern das Ziel nie, egal wie lange sie vorn sind. Das letzte Spiel bleibt Ziel, seine Bildhistorie bleibt erhalten. Nur ein anderes, nicht ausgeschlossenes Programm wird sofort neues Ziel.
+  - **Weitere Festlegungen:**
+    - Ein Prozess, dessen Name sich nicht lesen lässt, gilt als spielbar. Der Name kommt dann aus den PresentMon-Zeilen.
+    - Auch ein Wechsel der Swapchain leert den Ring, damit sich nie zwei Quellen mischen.
+    - Mit festgenageltem Namen bestimmen die PresentMon-Zeilen den Prozess. Eine neue PID mit demselben Namen (Spiel neu gestartet) wird neues Ziel.
+    - Das Einstellungsfeld selbst kommt mit M4. Bis dahin ist es ein Parameter von `FrameCapture`.
+  - Tests in `tests/capture/test_target.py`, `test_router.py` und `test_session.py`, Ende-zu-Ende mit falschem PresentMon und falschem Vordergrundfenster.
 - [ ] M2.7 Overlay: Prozessname über der FPS-Zahl. Kommen 1 s lang keine Zeilen für den Zielprozess: „—“, nie 0. Fehlt `PresentMon.exe`: klarer Logfehler, Sensoren laufen weiter.
 
-**Tests:** `tests/test_metrics.py`: 60 Abstände von 16,667 ms ergeben ≈ 60 FPS; leere Liste ergibt `None`.
+**Tests:** `tests/metrics/test_fps.py`: 60 Abstände von 16,667 ms ergeben ≈ 60 FPS; leere Liste ergibt `None`.
 
 **Fertig, wenn:**
 - Ein Spiel oder ein Hardware-Video im Vordergrund zeigt plausible FPS und den Prozessnamen.
@@ -239,7 +278,7 @@ Gilt für jede Aufgabe:
 - [ ] M3.4 Graph in derselben `paintEvent`: letzte 240 Frametimes, Y = Frametime in ms, skaliert auf das Fenstermaximum. Feine Linie bei 1000/Hz des Monitors (vorerst fest 16,67 ms, ab M8 echte Hz). Farbe: ruhig unter der Linie, gelblich bis 33,3 ms, darüber rot. Stotterer als kleine Markierung. `update()` nur vom 20-Hz-Timer.
 - [ ] M3.5 Overlay-Zeilen: FPS, 1%-Low, 0,1%-Low, Stotterer/min, Limit-Zustand, optional PC-Latenz (wenn Spalte vorhanden).
 
-**Tests** (`tests/test_metrics.py`):
+**Tests** (`tests/metrics/`):
 - 99 × 10 ms + 1 × 100 ms: Durchschnitt ≈ 91,7 FPS, 1%-Low genau 10 FPS.
 - Unter 100 Bildern: 1%-Low `None`. Unter 1000: 0,1%-Low `None`.
 - Ringpuffer überschreibt den ältesten Eintrag.
@@ -268,7 +307,7 @@ Gilt für jede Aufgabe:
 - [ ] M4.5 Overlay erscheint auf dem Monitor des Zielspiels (`MonitorFromWindow`), Qt-DPI pro Monitor beachten.
 - [ ] M4.6 Einstellungsdialog (normales Qt-Fenster): Häkchen je Kennzahl, Layout, Ecke, Deckkraft, Skalierung, Prozessname-Feld, Liste der Tastenkürzel als Hinweis. Öffnet sich beim ersten Start einmal.
 
-**Tests:** `tests/test_settings.py`: kaputte JSON → Vorgaben; Speichern + Laden ergibt dasselbe Modell; unbekannte Felder werden ignoriert.
+**Tests:** `tests/settings/`: kaputte JSON → Vorgaben; Speichern + Laden ergibt dasselbe Modell; unbekannte Felder werden ignoriert.
 
 **Fertig, wenn:** F9 blendet aus/ein; Ziehen merkt sich die Stelle nach Neustart; Tray → Beenden beendet Peeky **und** PresentMon (Task-Manager prüfen); Layoutwechsel wirkt sofort.
 
@@ -286,7 +325,7 @@ Gilt für jede Aufgabe:
 - [ ] M5.6 Auffälligkeiten in der Auswertung: Zeitpunkte mit Stotter-Häufungen, Abschnitte mit Taktabfall bei hoher Temperatur (Text wie „bei 23:14 fiel der GPU-Takt um 18 % bei 84 °C“).
 - [ ] M5.7 CSV-Export einer Session (Frametimes + Sensoren) über den Dialog.
 
-**Tests:** `tests/test_recording.py` mit Datenbank in `tmp_path`: Session schreiben, lesen, `summarize` stimmt mit direkt berechneten Werten überein; CSV-Export hat Header + richtige Zeilenzahl.
+**Tests:** `tests/recording/` mit Datenbank in `tmp_path`: Session schreiben, lesen, `summarize` stimmt mit direkt berechneten Werten überein; CSV-Export hat Header + richtige Zeilenzahl.
 
 **Fertig, wenn:** Aufnahme mit Spiel/Video, stoppen, Dialog zeigt dieselben Kennzahlen wie das Overlay; Benchmark läuft 60 s und erscheint als „Benchmark“; zwei Läufe lassen sich vergleichen.
 
@@ -386,7 +425,7 @@ Voraussetzung: ReShade-Build **mit Add-on-Unterstützung** (für Singleplayer ge
 - [ ] M10.6 Peeky-Logik: „Motion Blur an“ → Empfehlung aus M8.5 holen → `cap <empfohlen>`, `frames <n>`, `blur on`. Overlay-Zeile „Blur: an, 4×“ aus `status`. Fällt die 5.-Perzentil-FPS 10 s lang unter das Limit: Bildanzahl automatisch senken und Psst-Hinweis. Zustand im Spielprofil speichern.
 - [ ] M10.7 Knopf im Blur-Check-Dialog, Tray-Menü-Eintrag und Strg+Umschalt+B.
 
-**Tests:** `tests/test_bridge.py`: Protokoll-Parser (`ok blur=1 frames=4 cap=240` → Objekt, `err …` → Fehler), Befehlsfolge bei „Blur an“ für gegebene Empfehlung, automatische Absenkung.
+**Tests:** `tests/bridge/`: Protokoll-Parser (`ok blur=1 frames=4 cap=240` → Objekt, `err …` → Fehler), Befehlsfolge bei „Blur an“ für gegebene Empfehlung, automatische Absenkung.
 
 **Fertig, wenn:** Im Spiel mit ReShade + Add-on schaltet der Knopf den Blur sichtbar ein und aus, das Overlay zeigt den echten Zustand, die FPS werden auf das empfohlene Vielfache begrenzt.
 
