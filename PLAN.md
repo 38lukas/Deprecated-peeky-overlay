@@ -84,7 +84,7 @@ Jedes Modul hat eine Aufgabe:
 | `src/peeky/main.py` | Startet Log, Einstellungen, Qt, Threads, Tray. Fährt alles beim Beenden geordnet herunter. |
 | `src/peeky/overlay.py` | Overlay-Fenster und Zeichnen der Kachel |
 | `src/peeky/capture.py` | PresentMon starten, CSV lesen, Zielprozess wählen |
-| `src/peeky/sensors.py` | psutil und LibreHardwareMonitor |
+| `src/peeky/sensors/` | Hardwaresensoren, aufgeteilt: `system.py` (psutil, Vordergrundprozess), `lhm.py` (LibreHardwareMonitor), ab M1.4 `thread.py` (Sensorthread). `__init__.py` reicht die Namen weiter, Importe laufen über `peeky.sensors`. |
 | `src/peeky/metrics.py` | **Reine Funktionen:** FPS, Lows, Stotterer, Limit-Erkennung, Zusammenfassung, Empfehlungen. Kein Qt, kein PresentMon, kein pythonnet. |
 | `src/peeky/hotkeys.py` | Globale Tastenkürzel |
 | `src/peeky/settings.py` | pydantic-Einstellungen und Spielprofile |
@@ -96,6 +96,17 @@ Jedes Modul hat eine Aufgabe:
 | `src/peeky/bridge.py` | Named-Pipe-Client zum PeekyBridge-Add-on (ab M10) |
 | `reshade/PeekyBlur.fx` | Akkumulations-Blur-Shader (liegt bereits vor) |
 | `addon/` | C++-Quellcode des PeekyBridge-Add-ons (ab M10) |
+
+### Dateien sauber getrennt halten
+
+Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
+
+* **Eine Datei, eine Aufgabe.** Bekommt eine Datei eine zweite, eigenständige Aufgabe (z. B. psutil und LibreHardwareMonitor in `sensors.py`), wird sie geteilt. Dann wird aus `modul.py` ein Ordner `modul/` mit Unterdateien.
+* **Richtwert ~250–300 Zeilen.** Wird eine Datei größer, beim nächsten Arbeiten daran prüfen, ob sie sich an einer natürlichen Naht teilen lässt. Kein starres Limit: lieber eine längere Datei mit einem Thema als zwei halbe.
+* **Nicht auf Vorrat teilen.** Leere oder kleine Module bleiben eine Datei, bis sie wirklich wachsen.
+* **Importe bleiben stabil.** Nach dem Teilen reicht `__init__.py` die öffentlichen Namen weiter, sodass `from peeky.modul import …` unverändert funktioniert. Tests, die per `monkeypatch` etwas austauschen, zeigen auf das Untermodul, das es wirklich benutzt.
+* **Reine Logik und Anbindung trennen.** Rechnen und Auswählen (testbar ohne Qt, .NET, Windows) steht getrennt von dem Code, der Hardware, Prozesse oder Fenster anfasst, wie bei `pick_lhm_values` und `LhmSensors`.
+* **Modultabelle pflegen.** Jede Teilung wird oben in der Tabelle eingetragen.
 
 ---
 
@@ -133,7 +144,20 @@ Jedes Modul hat eine Aufgabe:
   - Umgesetzt: Felder tragen die Einheit im Namen (`cpu_load_percent`, `gpu_temp_c`, `gpu_clock_mhz`, `vram_used_gb`, `ram_total_gb` …). VRAM und RAM in GB, also rechnet der Sensorteil die MB-Werte von LHM um. `gpu_name` ist `str | None`. `timestamp` ist `time.monotonic()` in Sekunden. Alle Felder sind standardmäßig `None`, `SensorSnapshot()` ist also der leere Snapshot für M1.4. Tests in `tests/test_metrics.py`.
 - [x] M1.2 `sensors.py`, psutil-Teil: CPU-Last, RAM belegt/gesamt. Vordergrundprozess über `GetForegroundWindow` + `GetWindowThreadProcessId` (pywin32), dann `psutil.Process`.
   - Umgesetzt: Klasse `PsutilSensors` (`cpu_load_percent()`, `ram_gb()` → (belegt, gesamt)) und Funktion `foreground_process()` → `ForegroundProcess(pid, name)` oder `None`. Der Konstruktor ruft `psutil.cpu_percent()` einmal vorab auf, weil dieser erste Aufruf immer 0,0 liefert. RAM belegt = gesamt − verfügbar (wie im Task-Manager). GB = 1024³ Byte. Ist der Name nicht lesbar, bleibt die PID erhalten und `name` ist `None`. Tests in `tests/test_sensors_psutil.py`.
-- [ ] M1.3 `sensors.py`, LHM-Teil: `clr.AddReference` auf `vendor/LibreHardwareMonitorLib.dll` (zur Laufzeit relativ zu `sys._MEIPASS` bzw. Projektwurzel auflösen). `Computer` mit CPU, GPU, Memory öffnen, jede Sekunde `Update()` auf Hardware und Unterkomponenten. Sensoren nach `SensorType` und Namen wählen. CPU-Temperatur 0 gilt als fehlend. Gefundene Sensornamen einmal loggen.
+- [x] M1.3 `sensors.py`, LHM-Teil: `clr.AddReference` auf `vendor/LibreHardwareMonitorLib.dll` (zur Laufzeit relativ zu `sys._MEIPASS` bzw. Projektwurzel auflösen). `Computer` mit CPU, GPU, Memory öffnen, jede Sekunde `Update()` auf Hardware und Unterkomponenten. Sensoren nach `SensorType` und Namen wählen. CPU-Temperatur 0 gilt als fehlend. Gefundene Sensornamen einmal loggen.
+  - Umgesetzt: `LhmSensors` (`open()`, `read()`, `close()`) übersetzt den .NET-Sensorbaum in einfache `SensorReading`-Objekte. Die Auswahl macht die reine Funktion `pick_lhm_values()` und liefert `LhmValues`, deren Felder wie in `SensorSnapshot` heißen. `read()` ruft genau einmal `Update()` auf, den Sekundentakt übernimmt M1.4. Scheitert das Laden, wirft `open()` `LhmUnavailable` mit Grund; `read()` liefert dann leere Werte.
+  - Auswahl:
+    - CPU-Temperatur: `Core (Tctl/Tdie)`, dann `CPU Package`, `Core (Tdie)`, `Core (Tctl)`, `CPU Cores`, `Core Average`.
+    - GPU: bei mehreren gewinnt die mit dem meisten VRAM, bei Gleichstand Nvidia vor AMD vor Intel.
+    - GPU-Last: `GPU Core`, sonst `D3D 3D`.
+    - GPU-Takt: `GPU Core`.
+    - VRAM: `GPU Memory Used`/`GPU Memory Total` (MB, umgerechnet in GB), sonst `D3D Dedicated Memory …`.
+  - **Abweichungen:**
+    - Auch GPU-Temperaturen ≤ 0 gelten als fehlend, nicht nur die CPU-Temperatur.
+    - Die AMD-iGPU (Radeon 780M) hat keine `GPU Core`-Temperatur. Deshalb wird die erste andere GPU-Temperatur genommen, nicht aber Hot Spot oder Speicher (dort `GPU VR SoC`).
+    - RAM kommt weiter aus psutil (M1.2), LHM-Memory ist nur geöffnet.
+    - In der Exe wird `vendor/` unter `sys._MEIPASS/vendor` erwartet; M6.1 muss die Dateien dorthin packen.
+  - Tests in `tests/test_sensors_lhm.py`, mit echten Sensornamen aus einem Lauf auf dem Ryzen 7 PRO 8840HS.
 - [ ] M1.4 Sensorthread: einziger Thread, der .NET-Objekte anfasst. Neueste Momentaufnahme unter einem `Lock`. Fehlen DLL oder Laufzeit: Snapshot bleibt leer, Fenster läuft weiter, Log nennt den Grund. Sauberes `Close()` beim Beenden.
 - [ ] M1.5 Overlay: Kachel per `QPainter`, `QTimer` mit 20 Hz liest das Snapshot und ruft `update()`. Fehlende Werte als „—“.
 

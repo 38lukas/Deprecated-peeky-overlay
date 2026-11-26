@@ -1,7 +1,6 @@
-"""Hardware sensors: psutil and LibreHardwareMonitor.
+"""System readings via psutil and pywin32 (M1.2): CPU load, RAM, foreground process.
 
-psutil part (M1.2): CPU load, RAM, foreground process. Every reader returns ``None``
-for a value it cannot get, never an invented 0.
+Every reader returns ``None`` for a value it cannot get, never an invented 0.
 """
 
 from __future__ import annotations
