@@ -129,7 +129,8 @@ Jedes Modul hat eine Aufgabe:
 
 **Ziel:** Das Overlay zeigt echte Hardwarewerte.
 
-- [ ] M1.1 `metrics.py`: Datenobjekt `SensorSnapshot` (frozen dataclass): CPU-Last, CPU-Temperatur, GPU-Name, GPU-Last, GPU-Temperatur, GPU-Takt, VRAM belegt, VRAM gesamt, RAM belegt, RAM gesamt, Zeitstempel. Alle Messwerte `float | None`. Fehlende Werte sind `None`, nie eine erfundene 0.
+- [x] M1.1 `metrics.py`: Datenobjekt `SensorSnapshot` (frozen dataclass): CPU-Last, CPU-Temperatur, GPU-Name, GPU-Last, GPU-Temperatur, GPU-Takt, VRAM belegt, VRAM gesamt, RAM belegt, RAM gesamt, Zeitstempel. Alle Messwerte `float | None`. Fehlende Werte sind `None`, nie eine erfundene 0.
+  - Umgesetzt: Felder tragen die Einheit im Namen (`cpu_load_percent`, `gpu_temp_c`, `gpu_clock_mhz`, `vram_used_gb`, `ram_total_gb` …). VRAM und RAM in GB, also rechnet der Sensorteil die MB-Werte von LHM um. `gpu_name` ist `str | None`. `timestamp` ist `time.monotonic()` in Sekunden. Alle Felder sind standardmäßig `None`, `SensorSnapshot()` ist also der leere Snapshot für M1.4. Tests in `tests/test_metrics.py`.
 - [ ] M1.2 `sensors.py`, psutil-Teil: CPU-Last, RAM belegt/gesamt. Vordergrundprozess über `GetForegroundWindow` + `GetWindowThreadProcessId` (pywin32), dann `psutil.Process`.
 - [ ] M1.3 `sensors.py`, LHM-Teil: `clr.AddReference` auf `vendor/LibreHardwareMonitorLib.dll` (zur Laufzeit relativ zu `sys._MEIPASS` bzw. Projektwurzel auflösen). `Computer` mit CPU, GPU, Memory öffnen, jede Sekunde `Update()` auf Hardware und Unterkomponenten. Sensoren nach `SensorType` und Namen wählen. CPU-Temperatur 0 gilt als fehlend. Gefundene Sensornamen einmal loggen.
 - [ ] M1.4 Sensorthread: einziger Thread, der .NET-Objekte anfasst. Neueste Momentaufnahme unter einem `Lock`. Fehlen DLL oder Laufzeit: Snapshot bleibt leer, Fenster läuft weiter, Log nennt den Grund. Sauberes `Close()` beim Beenden.
