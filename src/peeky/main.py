@@ -7,6 +7,9 @@ import sys
 from pathlib import Path
 
 from loguru import logger
+from PySide6.QtWidgets import QApplication
+
+from peeky.overlay import OverlayWindow
 
 
 def app_data_dir() -> Path:
@@ -39,9 +42,19 @@ def setup_logging() -> Path:
 
 
 def main() -> None:
-    """Start Peeky."""
+    """Start Peeky: log first, then the overlay window."""
     setup_logging()
-    raise NotImplementedError("Peeky is not implemented yet")
+    logger.info("Starting Peeky overlay")
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("Peeky")
+    app.setQuitOnLastWindowClosed(True)
+
+    overlay = OverlayWindow()
+    overlay.show()
+    logger.info("Overlay shown at ({}, {})", overlay.x(), overlay.y())
+
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":
