@@ -257,7 +257,15 @@ Gilt für jede Aufgabe:
     - Mit festgenageltem Namen bestimmen die PresentMon-Zeilen den Prozess. Eine neue PID mit demselben Namen (Spiel neu gestartet) wird neues Ziel.
     - Das Einstellungsfeld selbst kommt mit M4. Bis dahin ist es ein Parameter von `FrameCapture`.
   - Tests in `tests/capture/test_target.py`, `test_router.py` und `test_session.py`, Ende-zu-Ende mit falschem PresentMon und falschem Vordergrundfenster.
-- [ ] M2.7 Overlay: Prozessname über der FPS-Zahl. Kommen 1 s lang keine Zeilen für den Zielprozess: „—“, nie 0. Fehlt `PresentMon.exe`: klarer Logfehler, Sensoren laufen weiter.
+- [x] M2.7 Overlay: Prozessname über der FPS-Zahl. Kommen 1 s lang keine Zeilen für den Zielprozess: „—“, nie 0. Fehlt `PresentMon.exe`: klarer Logfehler, Sensoren laufen weiter.
+  - Umgesetzt:
+    - `metrics/fps.py`: `live_fps(frametimes, last_frame_at, now)` liefert `None`, wenn seit über 1 s kein Bild des Ziels kam. Die Anzeige ist dann „—“, nie 0.
+    - `overlay/text.py`: `OverlayText` hat jetzt `process`, `fps`, `gpu_name` und `rows`. `fmt_fps` zeigt ganze Zahlen, unter 10 FPS eine Nachkommastelle („0,5“).
+    - `overlay/window.py`: Das Fenster nimmt zusätzlich `frame_source` (`FrameCapture`) und holt im 20-Hz-Timer Status und die neuesten 2000 Frametimes.
+    - Kachel von oben: Prozessname (klein, grau), FPS-Zahl groß mit „FPS“ daneben, GPU-Name, Sensorzeilen. Ohne Ziel steht „Peeky“ und „— FPS“.
+    - Fehlt `PresentMon.exe`: Logfehler „PresentMon not found …“, Sensoren und Vordergrund-Erkennung laufen weiter (getestet).
+  - **Änderung gegenüber M1.5:** Der GPU-Name ist nicht mehr Titel der Kachel, sondern steht als eigene Zeile über den Sensorwerten. Fehlt er, steht dort „—“.
+  - Tests in `tests/metrics/test_fps.py` (`live_fps`), `tests/overlay/test_text.py`, `tests/overlay/test_window.py` (FPS erscheint, nach 1 s ohne Bild „—“) und `tests/capture/test_session.py` (fehlendes PresentMon).
 
 **Tests:** `tests/metrics/test_fps.py`: 60 Abstände von 16,667 ms ergeben ≈ 60 FPS; leere Liste ergibt `None`.
 
