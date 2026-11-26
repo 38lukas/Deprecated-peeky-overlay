@@ -11,7 +11,6 @@ from peeky.sensors.lhm import (
     LhmValues,
     SensorReading,
     pick_lhm_values,
-    vendor_dir,
 )
 from peeky.sensors.system import (
     ForegroundProcess,
@@ -32,5 +31,4 @@ __all__ = [
     "bytes_to_gb",
     "foreground_process",
     "pick_lhm_values",
-    "vendor_dir",
 ]

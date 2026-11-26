@@ -12,19 +12,26 @@ ins Spiel injiziert.
 
 ## Projektbaum
 
+Ein Ordner pro Modul. Die Tests unter `tests/` liegen spiegelbildlich dazu.
+
 ```text
 src/peeky/
-  main.py           Einstieg, Log, Threads
-  overlay.py        Fenster und Zeichnen
-  capture.py        PresentMon und CSV
-  sensors.py        psutil und LibreHardwareMonitor
-  metrics.py        FPS, 1%-Low, Session-Zusammenfassung
-  hotkeys.py        Globale Tastenkürzel
-  settings.py       Einstellungen (pydantic)
-  recording.py      SQLite-Sessions
-vendor/             PresentMon.exe, LibreHardwareMonitorLib.dll (noch leer)
-scripts/            Hilfsskripte (Vendor holen)
-tests/              pytest
+  app/          Start, Logbuch, Speicherorte
+  metrics/      Reine Rechnungen: FPS, Lows, Stotterer, Zusammenfassung
+  sensors/      psutil und LibreHardwareMonitor, Sensorthread
+  overlay/      Overlay-Kachel: Text und Fenster
+  capture/      PresentMon und CSV (ab M2)
+  settings/     Einstellungen und Spielprofile (ab M4)
+  hotkeys/      Globale Tastenkürzel (ab M4)
+  tray/         Tray-Symbol (ab M4)
+  dialogs/      Einstellungen, Sessions, Blur-Check (ab M4)
+  recording/    SQLite-Sessions, Benchmark (ab M5)
+  notify/       Psst-Hinweise (ab M7)
+  display/      Monitor, Hz, HDR, randlos (ab M8)
+  bridge/       Verbindung zum PeekyBridge-Add-on (ab M10)
+vendor/         PresentMon.exe, LibreHardwareMonitorLib.dll und Abhängigkeiten
+scripts/        Hilfsskripte (Vendor holen, LHM-Ladetest)
+tests/          pytest, gleiche Ordner wie src/peeky/
 ```
 
 ## Bau-Reihenfolge

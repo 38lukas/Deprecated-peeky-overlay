@@ -2,6 +2,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from loguru import logger
+
 from peeky.metrics import SensorSnapshot
 from peeky.sensors.lhm import LhmUnavailable, LhmValues
 from peeky.sensors.thread import SensorThread, combine
@@ -129,3 +131,53 @@ def test_stop_is_quick_despite_long_interval() -> None:
     sensors.stop()
     assert time.monotonic() - started < 1.0
     assert lhm.closed == 1
+
+
+def test_restart_after_stop_reads_again() -> None:
+    lhm = FakeLhm()
+    ticks = iter(range(1, 1_000_000))
+    sensors = SensorThread(
+        interval_s=0.02,
+        lhm_factory=lambda: lhm,
+        system_factory=FakeSystem,
+        clock=lambda: float(next(ticks)),
+    )
+    sensors.start()
+    wait_until(lambda: sensors.snapshot().timestamp is not None)
+    sensors.stop()
+    first_run_last = sensors.snapshot().timestamp
+    assert first_run_last is not None
+
+    sensors.start()  # without clearing the stop event this thread would exit at once
+    wait_until(lambda: (sensors.snapshot().timestamp or 0) > first_run_last + 2)
+    sensors.stop()
+    assert lhm.closed == 2
+
+
+def test_setup_error_is_logged_not_silent() -> None:
+    def broken_system() -> FakeSystem:
+        raise RuntimeError("psutil broken")
+
+    messages: list[str] = []
+    handler = logger.add(messages.append, level="ERROR")
+    try:
+        sensors = SensorThread(interval_s=0.02, lhm_factory=FakeLhm, system_factory=broken_system)
+        sensors.start()
+        wait_until(lambda: any("crashed" in m for m in messages))
+        sensors.stop()
+    finally:
+        logger.remove(handler)
+    assert sensors.snapshot() == SensorSnapshot()
+
+
+def test_unexpected_open_error_keeps_psutil_values() -> None:
+    class Exploding(FakeLhm):
+        def open(self) -> None:
+            raise OSError("access denied")
+
+    sensors = SensorThread(interval_s=0.02, lhm_factory=Exploding, system_factory=FakeSystem)
+    sensors.start()
+    wait_until(lambda: sensors.snapshot().timestamp is not None)
+    sensors.stop()
+    assert sensors.snapshot().cpu_load_percent == 30.0
+    assert sensors.snapshot().gpu_name is None

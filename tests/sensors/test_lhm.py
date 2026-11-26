@@ -1,15 +1,14 @@
-import sys
 from pathlib import Path
 
 import pytest
 
+from peeky.app.paths import vendor_dir
 from peeky.sensors import (
     LhmSensors,
     LhmUnavailable,
     LhmValues,
     SensorReading,
     pick_lhm_values,
-    vendor_dir,
 )
 
 
@@ -113,15 +112,6 @@ def test_missing_values_fall_back_to_d3d_sensors() -> None:
     assert values.vram_used_gb == 1.0
     assert values.vram_total_gb == 2.0
     assert values.gpu_clock_mhz is None
-
-
-def test_vendor_dir_in_project() -> None:
-    assert vendor_dir() == Path(__file__).resolve().parents[1] / "vendor"
-
-
-def test_vendor_dir_in_exe(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
-    assert vendor_dir() == tmp_path / "vendor"
 
 
 def test_missing_dll_raises_and_read_stays_empty(tmp_path: Path) -> None:

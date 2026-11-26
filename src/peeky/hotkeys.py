@@ -1,1 +1,0 @@
-"""Global hotkey registration."""

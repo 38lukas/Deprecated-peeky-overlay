@@ -18,6 +18,8 @@ from typing import Any
 
 from loguru import logger
 
+from peeky.app.paths import vendor_dir
+
 _MB_PER_GB = 1024.0
 
 # CPU package temperature names, best first: AMD Ryzen, Intel, older AMD, fallback.
@@ -59,14 +61,6 @@ class LhmValues:
 
 class LhmUnavailable(RuntimeError):
     """LibreHardwareMonitor or the .NET runtime could not be loaded."""
-
-
-def vendor_dir() -> Path:
-    """``vendor/`` next to the bundled files in the exe, else in the project root."""
-    bundle_root = getattr(sys, "_MEIPASS", None)
-    if bundle_root:
-        return Path(bundle_root) / "vendor"
-    return Path(__file__).resolve().parents[3] / "vendor"
 
 
 def _find(
@@ -139,11 +133,11 @@ def pick_lhm_values(readings: Sequence[SensorReading]) -> LhmValues:
 
 
 def _clean(value: Any) -> float | None:
-    """.NET ``float?`` → Python float; null and NaN become ``None``."""
+    """.NET ``float?`` → Python float; null, NaN and ±inf become ``None``."""
     if value is None:
         return None
     number = float(value)
-    return None if math.isnan(number) else number
+    return number if math.isfinite(number) else None
 
 
 class LhmSensors:

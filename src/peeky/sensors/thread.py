@@ -78,8 +78,13 @@ class SensorThread:
             return self._snapshot
 
     def start(self) -> None:
+        """Start the thread. Refuses while an old thread is still alive (one LHM thread only)."""
         if self._thread is not None:
-            return
+            if self._thread.is_alive():
+                logger.warning("Sensor thread already running, not starting a second one")
+                return
+            self._thread = None
+        self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="peeky-sensors", daemon=True)
         self._thread.start()
 
@@ -91,21 +96,36 @@ class SensorThread:
         self._stop.set()
         thread.join(timeout_s)
         if thread.is_alive():
+            # Keep the reference so start() refuses to run a second LHM thread.
             logger.warning("Sensor thread did not stop within {} s", timeout_s)
-        else:
-            logger.info("Sensor thread stopped")
+            return
+        logger.info("Sensor thread stopped")
         self._thread = None
 
     def _run(self) -> None:
-        system = self._system_factory()
-        lhm: _Lhm | None = self._lhm_factory()
+        # Anything uncaught here would only reach stderr, which a windowed exe does not have.
         try:
+            self._loop()
+        except Exception:  # noqa: BLE001
+            logger.exception("Sensor thread crashed; sensor values stay empty")
+
+    def _open_lhm(self) -> _Lhm | None:
+        try:
+            lhm = self._lhm_factory()
             lhm.open()
         except LhmUnavailable as exc:
             logger.warning(
                 "LibreHardwareMonitor unavailable, GPU/CPU temperature stay empty: {}", exc
             )
-            lhm = None
+            return None
+        except Exception:  # noqa: BLE001
+            logger.exception("LibreHardwareMonitor could not be opened")
+            return None
+        return lhm
+
+    def _loop(self) -> None:
+        system = self._system_factory()
+        lhm = self._open_lhm()
         try:
             while not self._stop.is_set():
                 snapshot = self._read_once(system, lhm)

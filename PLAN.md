@@ -75,39 +75,61 @@ Reihenfolge: M1 → M6 der Reihe nach. M7 und M8 sind danach unabhängig voneina
 * **Lizenzen:** Eigenes Lizenzfile legen wir vorerst nicht an. In der README stehen MIT (PresentMon), MPL-2.0 (LibreHardwareMonitor), BSD-3 (ReShade, sobald M11 es mitliefert).
 * **Git:** Commits, Push und das Anlegen eines GitHub-Repositorys nur auf ausdrückliche Bitte.
 
-## Modulzuschnitt
+## Ordnerstruktur
 
-Jedes Modul hat eine Aufgabe:
+Jedes Modul ist ein **Ordner** unter `src/peeky/`, auch solange es noch leer ist. Dann enthält es nur ein `__init__.py`, das beschreibt, was dort hineinkommt. Die Tests liegen **spiegelbildlich** unter `tests/`: zu `src/peeky/sensors/lhm.py` gehört `tests/sensors/test_lhm.py`.
 
-| Datei | Aufgabe |
+```
+src/peeky/
+  app/          main.py · logs.py · paths.py
+  metrics/      snapshot.py · (M2) frames.py, fps.py · (M3) lows.py, stutter.py, bound.py · (M5) summary.py · (M8) blur.py
+  sensors/      system.py · lhm.py · thread.py
+  overlay/      text.py · window.py · (M3) graph.py · (M4) layouts.py
+  capture/      (M2) parser.py, presentmon.py, target.py
+  settings/     (M4) model.py, store.py · (M7) profiles.py
+  hotkeys/      (M4)
+  tray/         (M4)
+  dialogs/      (M4) settings.py · (M5) sessions.py · (M8) blur_check.py
+  recording/    (M5) database.py, writer.py, benchmark.py, export.py
+  notify/       (M7)
+  display/      (M8)
+  bridge/       (M10) protocol.py, client.py
+tests/          dieselben Ordner, je test_<datei>.py
+```
+
+Die Dateinamen in Klammern sind Vorschläge. Die Umsetzung darf sie anders schneiden, solange die Regeln unten gelten.
+
+| Ordner | Aufgabe |
 |---|---|
-| `src/peeky/main.py` | Startet Log, Einstellungen, Qt, Threads, Tray. Fährt alles beim Beenden geordnet herunter. |
-| `src/peeky/overlay.py` | Overlay-Fenster und Zeichnen der Kachel |
-| `src/peeky/capture.py` | PresentMon starten, CSV lesen, Zielprozess wählen |
-| `src/peeky/sensors/` | Hardwaresensoren, aufgeteilt: `system.py` (psutil, Vordergrundprozess), `lhm.py` (LibreHardwareMonitor), ab M1.4 `thread.py` (Sensorthread). `__init__.py` reicht die Namen weiter, Importe laufen über `peeky.sensors`. |
-| `src/peeky/metrics.py` | **Reine Funktionen:** FPS, Lows, Stotterer, Limit-Erkennung, Zusammenfassung, Empfehlungen. Kein Qt, kein PresentMon, kein pythonnet. |
-| `src/peeky/hotkeys.py` | Globale Tastenkürzel |
-| `src/peeky/settings.py` | pydantic-Einstellungen und Spielprofile |
-| `src/peeky/recording.py` | SQLite-Aufnahme, Benchmark, CSV-Export |
-| `src/peeky/tray.py` | Tray-Symbol und Menü (ab M4) |
-| `src/peeky/dialogs/` | Einstellungen, Sessions, Blur-Check (ab M4) |
-| `src/peeky/notify.py` | Psst-Hinweise und Meme-Modus (ab M7) |
-| `src/peeky/display.py` | Monitor, Hz, HDR, Fenster randlos (ab M8) |
-| `src/peeky/bridge.py` | Named-Pipe-Client zum PeekyBridge-Add-on (ab M10) |
+| `app/` | `app/main.py` startet Log, Einstellungen, Qt, Threads, Tray und fährt alles beim Beenden geordnet herunter. `logs.py` richtet loguru ein. `paths.py` kennt `%APPDATA%\Peeky` und `vendor/` (auch in der Exe über `sys._MEIPASS`). Kein `__init__`-Weiterreichen, weil `app` alles andere importiert. |
+| `metrics/` | **Rein:** Datenobjekte und Rechnungen: FPS, Lows, Stotterer, Limit-Erkennung, Zusammenfassung, Empfehlungen. Kein Qt, kein PresentMon, kein pythonnet, keine Windows-Aufrufe. |
+| `sensors/` | `system.py` (psutil, Vordergrundprozess), `lhm.py` (LibreHardwareMonitor, Sensorauswahl), `thread.py` (Sensorthread, einziger Ort mit .NET-Zugriff). |
+| `overlay/` | `text.py` (**rein:** Werte als Text, „—“, Einheiten, Dezimalkomma), `window.py` (Qt-Fenster, 20-Hz-Timer, Zeichnen). |
+| `capture/` | PresentMon starten, CSV lesen, Zielprozess wählen (M2) |
+| `settings/` | pydantic-Einstellungen und Spielprofile (M4, M7) |
+| `hotkeys/` | Globale Tastenkürzel über `RegisterHotKey` (M4) |
+| `tray/` | Tray-Symbol und Menü (M4) |
+| `dialogs/` | Einstellungen, Sessions, Blur-Check (M4, M5, M8) |
+| `recording/` | SQLite-Aufnahme, Benchmark, CSV-Export (M5) |
+| `notify/` | Psst-Hinweise und Meme-Modus (M7) |
+| `display/` | Monitor, Hz, HDR, Fenster randlos (M8) |
+| `bridge/` | Named-Pipe-Client zum PeekyBridge-Add-on (M10) |
 | `reshade/PeekyBlur.fx` | Akkumulations-Blur-Shader (liegt bereits vor) |
 | `addon/` | C++-Quellcode des PeekyBridge-Add-ons (ab M10) |
 
-### Dateien sauber getrennt halten
+In den Aufgaben unten bezeichnet `capture/`, `settings/` usw. den Ordner. In welche Datei darin etwas gehört, entscheidet die Umsetzung nach diesen Regeln.
 
-Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
+### Regeln
 
-* **Eine Datei, eine Aufgabe.** Bekommt eine Datei eine zweite, eigenständige Aufgabe (z. B. psutil und LibreHardwareMonitor in `sensors.py`), wird sie geteilt. Dann wird aus `modul.py` ein Ordner `modul/` mit Unterdateien.
-* **Richtwert ~250–300 Zeilen.** Wird eine Datei größer, beim nächsten Arbeiten daran prüfen, ob sie sich an einer natürlichen Naht teilen lässt. Kein starres Limit: lieber eine längere Datei mit einem Thema als zwei halbe.
-* **Nicht auf Vorrat teilen.** Leere oder kleine Module bleiben eine Datei, bis sie wirklich wachsen.
-* **Importe bleiben stabil.** Nach dem Teilen reicht `__init__.py` die öffentlichen Namen weiter, sodass `from peeky.modul import …` unverändert funktioniert. Tests, die per `monkeypatch` etwas austauschen, zeigen auf das Untermodul, das es wirklich benutzt.
-* **Reine Logik und Anbindung trennen.** Rechnen und Auswählen (testbar ohne Qt, .NET, Windows) steht getrennt von dem Code, der Hardware, Prozesse oder Fenster anfasst, wie bei `pick_lhm_values` und `LhmSensors`.
-* **Modultabelle pflegen.** Jede Teilung wird oben in der Tabelle eingetragen.
+Gilt für jede Aufgabe:
 
+* **Ein Ordner pro Modul, eine Datei pro Aufgabe.** Ein Modul wird nie zur einzelnen Datei direkt unter `src/peeky/`. Innerhalb des Ordners hat jede Datei ein Thema, z. B. `lhm.py` nur LibreHardwareMonitor.
+* **Richtwert ~250–300 Zeilen pro Datei.** Wird eine Datei größer, beim nächsten Arbeiten daran prüfen, ob sie sich an einer natürlichen Naht teilen lässt. Kein starres Limit: lieber eine längere Datei mit einem Thema als zwei halbe.
+* **Dateien erst anlegen, wenn sie Inhalt bekommen.** Leere Modulordner ja, leere Dateien darin nein.
+* **Reine Logik und Anbindung trennen.** Rechnen und Auswählen (testbar ohne Qt, .NET, Windows) steht in eigenen Dateien, getrennt von dem Code, der Hardware, Prozesse oder Fenster anfasst. Beispiele: `pick_lhm_values` und `LhmSensors`, `overlay/text.py` und `overlay/window.py`.
+* **Importe über den Ordner.** Jedes `__init__.py` (außer `app/`) reicht die öffentlichen Namen weiter: `from peeky.sensors import SensorThread`. Tests, die per `monkeypatch` etwas austauschen, zeigen auf das Untermodul, das es wirklich benutzt (`peeky.sensors.system.psutil`).
+* **Tests spiegeln den Quellbaum.** Neue Datei `src/peeky/x/y.py` → Tests in `tests/x/test_y.py`. pytest läuft mit `--import-mode=importlib`, deshalb brauchen die Testordner kein `__init__.py`.
+* **Struktur hier pflegen.** Neue Dateien und Ordner werden oben im Baum und in der Tabelle eingetragen.
 ---
 
 ## M0 – Fundament ✅
@@ -118,7 +140,7 @@ Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
 - [x] M0.4 Ruff (Zeilenlänge 100, Ziel py313) und pytest (`testpaths = ["tests"]`) konfigurieren
 - [x] M0.5 `.gitignore` (.venv, __pycache__, .pytest_cache, .ruff_cache, build, dist)
 - [x] M0.6 README-Entwurf
-- [x] M0.7 Leere Module, `__init__.py`, `__main__.py`, Skript-Einstieg `peeky = "peeky.main:main"`
+- [x] M0.7 Leere Module, `__init__.py`, `__main__.py`, Skript-Einstieg `peeky = "peeky.main:main"` (seit dem Umbau auf Ordner: `peeky.app.main:main`)
 - [x] M0.8 `scripts/fetch_vendor.ps1` (PresentMon 2.4.x, LibreHardwareMonitorLib ab 0.9.6), Versionen in `vendor/README.md`
 - [x] M0.9 loguru: `%APPDATA%\Peeky\logs\peeky.log`, täglich rotiert, 7 Dateien
 - [x] M0.10 Rahmenloses, durchsichtiges, immer oberes Fenster mit Platzhalter „Peeky“, Start bei 24/24
@@ -140,11 +162,11 @@ Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
 
 **Ziel:** Das Overlay zeigt echte Hardwarewerte.
 
-- [x] M1.1 `metrics.py`: Datenobjekt `SensorSnapshot` (frozen dataclass): CPU-Last, CPU-Temperatur, GPU-Name, GPU-Last, GPU-Temperatur, GPU-Takt, VRAM belegt, VRAM gesamt, RAM belegt, RAM gesamt, Zeitstempel. Alle Messwerte `float | None`. Fehlende Werte sind `None`, nie eine erfundene 0.
+- [x] M1.1 `metrics/`: Datenobjekt `SensorSnapshot` (frozen dataclass): CPU-Last, CPU-Temperatur, GPU-Name, GPU-Last, GPU-Temperatur, GPU-Takt, VRAM belegt, VRAM gesamt, RAM belegt, RAM gesamt, Zeitstempel. Alle Messwerte `float | None`. Fehlende Werte sind `None`, nie eine erfundene 0.
   - Umgesetzt: Felder tragen die Einheit im Namen (`cpu_load_percent`, `gpu_temp_c`, `gpu_clock_mhz`, `vram_used_gb`, `ram_total_gb` …). VRAM und RAM in GB, also rechnet der Sensorteil die MB-Werte von LHM um. `gpu_name` ist `str | None`. `timestamp` ist `time.monotonic()` in Sekunden. Alle Felder sind standardmäßig `None`, `SensorSnapshot()` ist also der leere Snapshot für M1.4. Tests in `tests/test_metrics.py`.
-- [x] M1.2 `sensors.py`, psutil-Teil: CPU-Last, RAM belegt/gesamt. Vordergrundprozess über `GetForegroundWindow` + `GetWindowThreadProcessId` (pywin32), dann `psutil.Process`.
+- [x] M1.2 `sensors/`, psutil-Teil: CPU-Last, RAM belegt/gesamt. Vordergrundprozess über `GetForegroundWindow` + `GetWindowThreadProcessId` (pywin32), dann `psutil.Process`.
   - Umgesetzt: Klasse `PsutilSensors` (`cpu_load_percent()`, `ram_gb()` → (belegt, gesamt)) und Funktion `foreground_process()` → `ForegroundProcess(pid, name)` oder `None`. Der Konstruktor ruft `psutil.cpu_percent()` einmal vorab auf, weil dieser erste Aufruf immer 0,0 liefert. RAM belegt = gesamt − verfügbar (wie im Task-Manager). GB = 1024³ Byte. Ist der Name nicht lesbar, bleibt die PID erhalten und `name` ist `None`. Tests in `tests/test_sensors_psutil.py`.
-- [x] M1.3 `sensors.py`, LHM-Teil: `clr.AddReference` auf `vendor/LibreHardwareMonitorLib.dll` (zur Laufzeit relativ zu `sys._MEIPASS` bzw. Projektwurzel auflösen). `Computer` mit CPU, GPU, Memory öffnen, jede Sekunde `Update()` auf Hardware und Unterkomponenten. Sensoren nach `SensorType` und Namen wählen. CPU-Temperatur 0 gilt als fehlend. Gefundene Sensornamen einmal loggen.
+- [x] M1.3 `sensors/`, LHM-Teil: `clr.AddReference` auf `vendor/LibreHardwareMonitorLib.dll` (zur Laufzeit relativ zu `sys._MEIPASS` bzw. Projektwurzel auflösen). `Computer` mit CPU, GPU, Memory öffnen, jede Sekunde `Update()` auf Hardware und Unterkomponenten. Sensoren nach `SensorType` und Namen wählen. CPU-Temperatur 0 gilt als fehlend. Gefundene Sensornamen einmal loggen.
   - Umgesetzt: `LhmSensors` (`open()`, `read()`, `close()`) übersetzt den .NET-Sensorbaum in einfache `SensorReading`-Objekte. Die Auswahl macht die reine Funktion `pick_lhm_values()` und liefert `LhmValues`, deren Felder wie in `SensorSnapshot` heißen. `read()` ruft genau einmal `Update()` auf, den Sekundentakt übernimmt M1.4. Scheitert das Laden, wirft `open()` `LhmUnavailable` mit Grund; `read()` liefert dann leere Werte.
   - Auswahl:
     - CPU-Temperatur: `Core (Tctl/Tdie)`, dann `CPU Package`, `Core (Tdie)`, `Core (Tctl)`, `CPU Cores`, `Core Average`.
@@ -158,11 +180,24 @@ Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
     - RAM kommt weiter aus psutil (M1.2), LHM-Memory ist nur geöffnet.
     - In der Exe wird `vendor/` unter `sys._MEIPASS/vendor` erwartet; M6.1 muss die Dateien dorthin packen.
   - Tests in `tests/test_sensors_lhm.py`, mit echten Sensornamen aus einem Lauf auf dem Ryzen 7 PRO 8840HS.
+  - **Offen, mit dedizierter GPU prüfen (spätestens M2/M3):**
+    - GPUs werden nach Namen gruppiert. Zwei baugleiche Karten verschmelzen zu einer, ihre Werte mischen sich.
+    - Meldet eine iGPU viel reservierten Speicher und die dGPU keinen `GPU Memory Total`, gewinnt die iGPU. Bei einem Gaming-Laptop wäre das die falsche Karte.
+    - Den geloggten Sensorbaum („LHM sensor: …“) eines solchen Systems ansehen und die Regel anpassen.
 - [x] M1.4 Sensorthread: einziger Thread, der .NET-Objekte anfasst. Neueste Momentaufnahme unter einem `Lock`. Fehlen DLL oder Laufzeit: Snapshot bleibt leer, Fenster läuft weiter, Log nennt den Grund. Sauberes `Close()` beim Beenden.
-  - Umgesetzt in `sensors/thread.py`: `SensorThread` mit `start()`, `stop()` und `snapshot()`. Der Thread heißt `peeky-sensors`, LHM wird nur in diesem Thread geöffnet, gelesen und geschlossen. Er liest sofort einmal, danach jede Sekunde (`interval_s`, später aus den Einstellungen). `stop()` weckt den Thread über ein `Event` sofort auf und wartet bis zu 5 s. `main.py` startet ihn vor dem Overlay und stoppt ihn über `app.aboutToQuit`. Die reine Funktion `combine()` führt psutil- und LHM-Werte zum `SensorSnapshot` zusammen.
+  - Umgesetzt in `sensors/thread.py`: `SensorThread` mit `start()`, `stop()` und `snapshot()`. Der Thread heißt `peeky-sensors`, LHM wird nur in diesem Thread geöffnet, gelesen und geschlossen. Er liest sofort einmal, danach jede Sekunde (`interval_s`, später aus den Einstellungen). `stop()` weckt den Thread über ein `Event` sofort auf und wartet bis zu 5 s. `app/main.py` startet ihn vor dem Overlay und stoppt ihn über `app.aboutToQuit`. Die reine Funktion `combine()` führt psutil- und LHM-Werte zum `SensorSnapshot` zusammen.
   - **Abweichung:** Fehlt LHM, bleibt der Snapshot nicht ganz leer. Die psutil-Werte (CPU-Last, RAM) kommen weiter, nur die LHM-Felder sind `None`. Wirft `read()` einen Fehler, gelten die LHM-Felder dieses Durchlaufs als `None`, und der Thread läuft weiter. Die ersten 3 Fehler werden mit Traceback geloggt.
+  - Nach Review:
+    - Fehler beim Einrichten (psutil, LHM-Konstruktor, unerwartete Fehler in `open()`) landen im Log statt nur auf stderr, das in der Exe fehlt.
+    - `start()` nach `stop()` funktioniert. Ein zweiter Thread startet nicht, solange der alte noch läuft.
+    - `app/main.py` beendet Peeky bei Strg+C über `app.quit()`. So laufen `aboutToQuit` und `Close()` wirklich (getestet).
   - Tests in `tests/test_sensors_thread.py`.
-- [ ] M1.5 Overlay: Kachel per `QPainter`, `QTimer` mit 20 Hz liest das Snapshot und ruft `update()`. Fehlende Werte als „—“.
+- [x] M1.5 Overlay: Kachel per `QPainter`, `QTimer` mit 20 Hz liest das Snapshot und ruft `update()`. Fehlende Werte als „—“.
+  - Umgesetzt: Die Formatierung steht als reine Logik in `overlay/text.py` (ohne Qt). `overlay_text(snapshot)` liefert Titel und Zeilen. Deutsche Schreibweise mit Dezimalkomma und Leerzeichen vor der Einheit („2,2 / 4,0 GB“, „42 %“). Ein gemessenes 0 bleibt „0 %“, nur `None` wird „—“. `OverlayWindow(snapshot_source=…)` holt sich die Werte selbst im 20-Hz-Timer und ruft `update()` nur, wenn sich der Text geändert hat. Kachel: GPU-Name als Titel (sonst „Peeky“, zu lange Namen mit „…“), Zeilen CPU (Last, Temperatur), GPU (Last, Temperatur, Takt), VRAM, RAM.
+  - Nach Review:
+    - NaN und ±inf werden „—“, „-0“ wird „0“.
+    - **Zusatz:** Ist ein Snapshot älter als 3 s (`STALE_AFTER_S`, also Sensorthread tot oder hängend), zeigt das Overlay „—“ statt alter Werte als wären sie aktuell.
+  - Tests: `tests/test_sensors_format.py` (Formatierung) und `tests/test_overlay.py` (Timer, Aktualisierung, Zeichnen ohne sichtbares Fenster).
 
 **Tests:** `tests/test_sensors_format.py`: Formatierung von `None` → „—“, Einheiten (°C, %, GB, MHz).
 
@@ -177,9 +212,9 @@ Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
 
 **Ziel:** FPS und Name des Spiels im Vordergrund.
 
-- [ ] M2.1 `metrics.py`: Datenobjekt `FrameSample` (Zeitstempel, Frametime in ms, optional GPU-Busy in ms, optional Sync-Intervall, optional Present-Modus, optional PC-Latenz). Ringpuffer-Klasse mit fester Kapazität.
-- [ ] M2.2 `metrics.py`: `fps_last_second(frametimes)` – die neuesten Frametimes rückwärts aufsummieren, bis 1000 ms erreicht sind; FPS = Anzahl × 1000 / Summe. *(Korrektur: nicht nach Ankunftszeit zählen, weil die stdout-Pipe Zeilen in Schüben liefert.)*
-- [ ] M2.3 `capture.py`, CSV-Parser nach Spaltennamen. Pflicht: `Application`, `ProcessID`, `SwapChainAddress`, Frametime (`MsBetweenPresents`, Aliase `msBetweenPresents`, `FrameTime`). Optional, wenn vorhanden: `SyncInterval`, `PresentMode`, `MsGPUBusy` (Alias `GPUBusy`), `MsPCLatency` (Alias `PCLatency`). `NA` und Frametimes ≤ 0 verwerfen. Den echten Header einmal loggen.
+- [ ] M2.1 `metrics/`: Datenobjekt `FrameSample` (Zeitstempel, Frametime in ms, optional GPU-Busy in ms, optional Sync-Intervall, optional Present-Modus, optional PC-Latenz). Ringpuffer-Klasse mit fester Kapazität.
+- [ ] M2.2 `metrics/`: `fps_last_second(frametimes)` – die neuesten Frametimes rückwärts aufsummieren, bis 1000 ms erreicht sind; FPS = Anzahl × 1000 / Summe. *(Korrektur: nicht nach Ankunftszeit zählen, weil die stdout-Pipe Zeilen in Schüben liefert.)*
+- [ ] M2.3 `capture/`, CSV-Parser nach Spaltennamen. Pflicht: `Application`, `ProcessID`, `SwapChainAddress`, Frametime (`MsBetweenPresents`, Aliase `msBetweenPresents`, `FrameTime`). Optional, wenn vorhanden: `SyncInterval`, `PresentMode`, `MsGPUBusy` (Alias `GPUBusy`), `MsPCLatency` (Alias `PCLatency`). `NA` und Frametimes ≤ 0 verwerfen. Den echten Header einmal loggen.
 - [ ] M2.4 `tests/test_capture.py`: feste Headerzeile im aktuellen Format und eine mit Alias `FrameTime` liefern dieselbe Frametime; `NA`-Zeile liefert nichts; fehlende optionale Spalten ergeben `None`. PresentMon wird dafür nicht gestartet.
 - [ ] M2.5 PresentMon als Kindprozess: `PresentMon.exe --output_stdout --no_console_stats --session_name Peeky --stop_existing_session`, `CREATE_NO_WINDOW`, `bufsize=1`, Text-Modus. Lesethread Zeile für Zeile. Beim Beenden `terminate`, 2 s warten, sonst `kill`. Stirbt PresentMon unerwartet: loggen, nach 5 s einmal neu starten.
 - [ ] M2.6 Zielprozess: alle 250 ms Vordergrundfenster. Ausgeschlossen: `dwm.exe`, `csrss.exe`, `explorer.exe`, `ApplicationFrameHost.exe`, `TextInputHost.exe`, `ShellExperienceHost.exe`, `Peeky.exe`, eigener Python-Prozess. Bei mehreren Swapchains die mit den meisten Zeilen der letzten Sekunde. Prozesswechsel leert das FPS-Fenster. Ist zwei Sekunden lang kein spielbares Fenster vorn, bleibt der letzte Spielprozess stehen. Optionales Einstellungsfeld nagelt einen Prozessnamen fest.
@@ -198,9 +233,9 @@ Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
 
 **Ziel:** Das Overlay zeigt nicht nur, *wie viele* Bilder, sondern *wie gleichmäßig* und *woran es hängt*.
 
-- [ ] M3.1 `metrics.py`: `low_fps(frametimes, fraction)` – bei mindestens 100 Frametimes die langsamsten `ceil(n × fraction)` (mindestens 1), deren mittlere Frametime, umgerechnet `1000 / Mittelwert`. 1%-Low mit `fraction=0.01` über die letzten 1000 Bilder, 0,1%-Low mit `fraction=0.001` über die letzten 10 000 Bilder (mindestens 1000 Bilder, sonst „—“).
-- [ ] M3.2 `metrics.py`: `stutter_count(frametimes)` – ein Bild gilt als Stotterer, wenn es länger als 2 × Median der letzten 120 Bilder **und** länger als 25 ms dauert. Anzeige: Stotterer der letzten Minute.
-- [ ] M3.3 `metrics.py`: `bound_state(frametimes, gpu_busy)` – Median von GPU-Busy ÷ Frametime der letzten Sekunde: ≥ 0,90 → „GPU-Limit“, ≤ 0,75 → „CPU-Limit“, dazwischen „ausgeglichen“. Fehlt GPU-Busy: `None`, Anzeige ausgeblendet.
+- [ ] M3.1 `metrics/`: `low_fps(frametimes, fraction)` – bei mindestens 100 Frametimes die langsamsten `ceil(n × fraction)` (mindestens 1), deren mittlere Frametime, umgerechnet `1000 / Mittelwert`. 1%-Low mit `fraction=0.01` über die letzten 1000 Bilder, 0,1%-Low mit `fraction=0.001` über die letzten 10 000 Bilder (mindestens 1000 Bilder, sonst „—“).
+- [ ] M3.2 `metrics/`: `stutter_count(frametimes)` – ein Bild gilt als Stotterer, wenn es länger als 2 × Median der letzten 120 Bilder **und** länger als 25 ms dauert. Anzeige: Stotterer der letzten Minute.
+- [ ] M3.3 `metrics/`: `bound_state(frametimes, gpu_busy)` – Median von GPU-Busy ÷ Frametime der letzten Sekunde: ≥ 0,90 → „GPU-Limit“, ≤ 0,75 → „CPU-Limit“, dazwischen „ausgeglichen“. Fehlt GPU-Busy: `None`, Anzeige ausgeblendet.
 - [ ] M3.4 Graph in derselben `paintEvent`: letzte 240 Frametimes, Y = Frametime in ms, skaliert auf das Fenstermaximum. Feine Linie bei 1000/Hz des Monitors (vorerst fest 16,67 ms, ab M8 echte Hz). Farbe: ruhig unter der Linie, gelblich bis 33,3 ms, darüber rot. Stotterer als kleine Markierung. `update()` nur vom 20-Hz-Timer.
 - [ ] M3.5 Overlay-Zeilen: FPS, 1%-Low, 0,1%-Low, Stotterer/min, Limit-Zustand, optional PC-Latenz (wenn Spalte vorhanden).
 
@@ -219,16 +254,16 @@ Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
 
 **Ziel:** Peeky lässt sich komplett ohne Konsole bedienen und beenden.
 
-- [ ] M4.1 `settings.py`: pydantic-Modell in `%APPDATA%\Peeky\settings.json`, Schreiben atomar (Temp-Datei + `os.replace`). Fehlt die Datei oder ist sie ungültig: Vorgaben, Validierungsfehler wird geloggt.
+- [ ] M4.1 `settings/`: pydantic-Modell in `%APPDATA%\Peeky\settings.json`, Schreiben atomar (Temp-Datei + `os.replace`). Fehlt die Datei oder ist sie ungültig: Vorgaben, Validierungsfehler wird geloggt.
   Vorgaben: Overlay sichtbar, Klicks durchlassen, Ecke oben links, Abstand 24 px, Deckkraft 0,85, Skalierung 100 %, Layout „Standard“, Graph 240 Bilder, Sensoren 1000 ms, Refresh 20 Hz, kein festgenagelter Prozess, Meme-Modus aus, Psst-Hinweise an.
-- [ ] M4.2 `hotkeys.py`: `RegisterHotKey` (pywin32) auf dem Fensterhandle des Overlays, Modifikator **Strg+Umschalt**, `WM_HOTKEY` in `nativeEvent`, kein Tastatur-Hook. Schlägt eine Registrierung fehl, läuft der Rest weiter, der Log nennt die Taste.
+- [ ] M4.2 `hotkeys/`: `RegisterHotKey` (pywin32) auf dem Fensterhandle des Overlays, Modifikator **Strg+Umschalt**, `WM_HOTKEY` in `nativeEvent`, kein Tastatur-Hook. Schlägt eine Registrierung fehl, läuft der Rest weiter, der Log nennt die Taste.
   - Strg+Umschalt+**F9**: Overlay ein/aus
   - Strg+Umschalt+**F10**: Klicks durchlassen ein/aus. Aus = `WindowTransparentForInput` entfernen und Fenster neu zeigen (Qt übernimmt den Flag-Wechsel erst nach `show`). Kachel ziehbar, Position wird beim Loslassen gespeichert.
   - Strg+Umschalt+**F11**: Aufnahme start/stopp (Aufnahme selbst in M5)
   - Strg+Umschalt+**F8**: Einstellungen. *(Korrektur: nicht F12 – F12 ist unter Windows für den Debugger reserviert.)*
   - Strg+Umschalt+**F7**: Benchmark (ab M5)
   - Strg+Umschalt+**B**: Motion Blur an/aus (ab M10)
-- [ ] M4.3 `tray.py`: `QSystemTrayIcon` mit einem per `QPainter` gezeichneten Symbol (zwei Augen, die über eine Kante schauen). Menü: Overlay ein/aus, Einstellungen, Sessions, Blur-Check (ab M8), Beenden. *(Neu: ohne Taskleisteneintrag ist das der einzige normale Weg zum Beenden.)*
+- [ ] M4.3 `tray/`: `QSystemTrayIcon` mit einem per `QPainter` gezeichneten Symbol (zwei Augen, die über eine Kante schauen). Menü: Overlay ein/aus, Einstellungen, Sessions, Blur-Check (ab M8), Beenden. *(Neu: ohne Taskleisteneintrag ist das der einzige normale Weg zum Beenden.)*
 - [ ] M4.4 Layouts: „Nur FPS“, „Kompakt“ (FPS, 1%-Low, GPU-Temp), „Standard“ (alles), „Benchmark“ (große Zahlen). Position als Ecke (4 Ecken) + Abstand; Ziehen setzt eine freie Position.
 - [ ] M4.5 Overlay erscheint auf dem Monitor des Zielspiels (`MonitorFromWindow`), Qt-DPI pro Monitor beachten.
 - [ ] M4.6 Einstellungsdialog (normales Qt-Fenster): Häkchen je Kennzahl, Layout, Ecke, Deckkraft, Skalierung, Prozessname-Feld, Liste der Tastenkürzel als Hinweis. Öffnet sich beim ersten Start einmal.
@@ -243,7 +278,7 @@ Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
 
 **Ziel:** Spielsitzungen aufnehmen und später vergleichen.
 
-- [ ] M5.1 `recording.py`: SQLite `%APPDATA%\Peeky\sessions.db`. Tabellen `Sessions` (Id, Prozessname, Art [Aufnahme/Benchmark], Start, Ende, Bildanzahl, Notiz), `FrameSamples` (SessionId, Zeitversatz ms, Frametime ms, GPU-Busy ms), `SensorSamples` (SessionId, Zeit, Sensorwerte). WAL-Modus.
+- [ ] M5.1 `recording/`: SQLite `%APPDATA%\Peeky\sessions.db`. Tabellen `Sessions` (Id, Prozessname, Art [Aufnahme/Benchmark], Start, Ende, Bildanzahl, Notiz), `FrameSamples` (SessionId, Zeitversatz ms, Frametime ms, GPU-Busy ms), `SensorSamples` (SessionId, Zeit, Sensorwerte). WAL-Modus.
 - [ ] M5.2 Aufnahme: Lesethread legt `FrameSample` per `put_nowait` in eine `queue.Queue(maxsize=8192)`, nur bei laufender Aufnahme. Volle Queue: verwerfen, zählen, loggen, Pipe weiterlesen. Schreibthread: einmal pro Sekunde Batch in einer Transaktion + eine Sensorzeile.
 - [ ] M5.3 `metrics.summarize(samples)`: Dauer, Ø FPS, 1%-Low, 0,1%-Low, Stotterer/min, Limit-Anteile, max. GPU-/CPU-Temperatur. Overlay und Auswertung nutzen dieselbe Funktion.
 - [ ] M5.4 Benchmark: Strg+Umschalt+F7 startet 3-2-1-Countdown im Overlay, nimmt genau 60 s auf (Dauer einstellbar), zeigt danach 10 s lang die Zusammenfassung im Overlay.
@@ -273,17 +308,17 @@ Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
 
 **Ziel:** Peeky meldet sich, wenn etwas passiert – „psst“.
 
-- [ ] M7.1 `notify.py`: kleine Hinweisblase unter der Kachel, 4 s sichtbar, höchstens ein Hinweis pro 30 s je Art. Auslöser (alle einzeln abschaltbar):
+- [ ] M7.1 `notify/`: kleine Hinweisblase unter der Kachel, 4 s sichtbar, höchstens ein Hinweis pro 30 s je Art. Auslöser (alle einzeln abschaltbar):
   - 1%-Low fällt unter 50 % der Ø-FPS der letzten Minute
   - GPU ≥ 83 °C oder CPU ≥ 90 °C (Schwellen einstellbar)
   - Throttling-Verdacht: GPU-Last > 90 %, Temperatur ≥ Schwelle, Takt < 90 % des Session-Maximums
   - VSync erkannt (Sync-Intervall > 0), PresentMon verloren, Overlay vermutlich unsichtbar (siehe M8.6)
-- [ ] M7.2 Meme-Modus (Vorgabe aus): Hinweise in Slang, z. B. „fps fell off 💀“, „GPU is cooking fr“, „1% lows are mid“, „peeky saw that frame drop 👀“. Texte in einer Liste in `notify.py`, zufällig gewählt.
-- [ ] M7.3 Spielprofile in `settings.py`: pro Prozessname Layout, Ecke, Hinweise, später Blur an/aus, Bildanzahl, FPS-Limit, Randlos automatisch. Profil wird beim Prozesswechsel aktiv; „Profil für dieses Spiel speichern“ im Tray-Menü.
+- [ ] M7.2 Meme-Modus (Vorgabe aus): Hinweise in Slang, z. B. „fps fell off 💀“, „GPU is cooking fr“, „1% lows are mid“, „peeky saw that frame drop 👀“. Texte in einer Liste in `notify/`, zufällig gewählt.
+- [ ] M7.3 Spielprofile in `settings/`: pro Prozessname Layout, Ecke, Hinweise, später Blur an/aus, Bildanzahl, FPS-Limit, Randlos automatisch. Profil wird beim Prozesswechsel aktiv; „Profil für dieses Spiel speichern“ im Tray-Menü.
 - [ ] M7.4 Spielzeit-Erinnerung (Vorgabe aus): nach einstellbarer Zeit (z. B. 2 h) ein Hinweis „touch grass?“ bzw. sachlich „Du spielst seit 2 Stunden“.
 - [ ] M7.5 Autostart (Vorgabe aus): Schalter in den Einstellungen legt eine Aufgabenplanung an (`schtasks /Create /TN Peeky /SC ONLOGON /RL HIGHEST /TR "<Pfad>\Peeky.exe"`), damit beim Anmelden keine UAC-Abfrage kommt; Ausschalten löscht sie.
 
-**Tests:** Auslöselogik als reine Funktionen in `metrics.py`/`notify.py` testen (Throttling-Erkennung, Abklingzeit 30 s, Profilauswahl nach Prozessname).
+**Tests:** Auslöselogik als reine Funktionen in `metrics/`/`notify/` testen (Throttling-Erkennung, Abklingzeit 30 s, Profilauswahl nach Prozessname).
 
 **Fertig, wenn:** Hinweise erscheinen bei künstlich erzeugten Bedingungen (z. B. FPS-Limit im Spiel stark senken), Meme-Modus wechselt die Texte, Profil greift beim Spielwechsel.
 
@@ -293,7 +328,7 @@ Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
 
 **Ziel:** Ein Dialog, der zeigt, ob ein Spiel für Peeky Blur bereit ist, und fixt, was von außen fixbar ist.
 
-- [ ] M8.1 `display.py`: Bildwiederholrate des Monitors, auf dem das Spiel läuft (`EnumDisplaySettings` mit `ENUM_CURRENT_SETTINGS`, `DisplayFrequency`). Ab jetzt nutzt der Graph diese Hz.
+- [ ] M8.1 `display/`: Bildwiederholrate des Monitors, auf dem das Spiel läuft (`EnumDisplaySettings` mit `ENUM_CURRENT_SETTINGS`, `DisplayFrequency`). Ab jetzt nutzt der Graph diese Hz.
 - [ ] M8.2 Randlos erzwingen: beim Zielfenster `WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX` und die Rand-Ex-Stile entfernen, `SetWindowPos` auf das Monitor-Rechteck mit `SWP_FRAMECHANGED`. Originalstil und -rechteck merken, Knopf „Zurücksetzen“. Funktioniert nur, wenn das Spiel im Fenstermodus läuft – exklusives Vollbild lässt sich von außen nicht umstellen; dann Hinweis.
 - [ ] M8.3 VSync-Erkennung: Sync-Intervall-Spalte > 0 oder FPS dauerhaft ≈ Hz → „VSync ist an – im Spiel ausschalten“.
 - [ ] M8.4 HDR-Erkennung: Windows-HDR des Spielmonitors über `DisplayConfigGetDeviceInfo` (Advanced-Color-Info) per ctypes. Ist HDR an: Hinweis. Das HDR-Setting im Spiel kann Peeky nicht sehen → Checkliste.
@@ -347,7 +382,7 @@ Voraussetzung: ReShade-Build **mit Add-on-Unterstützung** (für Singleplayer ge
   - Antwort immer `ok …` oder `err <Grund>`
 - [ ] M10.3 Befehle landen in einer Warteschlange und werden im `reshade_present`-Callback angewendet (nie direkt aus dem Pipe-Thread): `find_technique("PeekyBlur.fx", "PeekyBlur")` + `set_technique_state`, `find_uniform_variable("PeekyBlur.fx", "Frames")` + `set_uniform_value_int`.
 - [ ] M10.4 FPS-Limiter im Add-on: im Present-Event bis zur Zielzeit warten (hochauflösender Waitable Timer, letzte ~0,5 ms aktiv warten), Zielabstand `1000 / cap` ms. Fehlende Shader-Datei oder Technik: `err no_peekyblur`.
-- [ ] M10.5 `bridge.py`: Pipe-Client (pywin32), Verbindung zur PID des Zielprozesses, Zeitlimit 500 ms, nicht verbunden = „ReShade/PeekyBridge nicht gefunden“. Protokoll-Parser als reine Funktionen.
+- [ ] M10.5 `bridge/`: Pipe-Client (pywin32), Verbindung zur PID des Zielprozesses, Zeitlimit 500 ms, nicht verbunden = „ReShade/PeekyBridge nicht gefunden“. Protokoll-Parser als reine Funktionen.
 - [ ] M10.6 Peeky-Logik: „Motion Blur an“ → Empfehlung aus M8.5 holen → `cap <empfohlen>`, `frames <n>`, `blur on`. Overlay-Zeile „Blur: an, 4×“ aus `status`. Fällt die 5.-Perzentil-FPS 10 s lang unter das Limit: Bildanzahl automatisch senken und Psst-Hinweis. Zustand im Spielprofil speichern.
 - [ ] M10.7 Knopf im Blur-Check-Dialog, Tray-Menü-Eintrag und Strg+Umschalt+B.
 
@@ -394,3 +429,10 @@ Räumliches Upscaling wie FSR 1 über Fenster-Capture: C++ mit Direct3D 11, Wind
 8. **Exklusives Vollbild:** Overlay ist dort unsichtbar; Hinweis statt stiller Fehler. → M8.6, README
 9. **GitHub-Repository** nur auf ausdrückliche Bitte, wie Commits. → M6
 10. Die alten Phasen 2–7 sind jetzt M1–M6; die Aufgaben-IDs ersetzen die bisherigen Todo-Texte.
+11. **Ordnerstruktur (nach M1):** Jedes Modul ist ein Ordner, die Tests spiegeln den Quellbaum. Umgezogen sind:
+    * `main.py` → aufgeteilt in `app/main.py`, `app/logs.py` und `app/paths.py`.
+    * `metrics.py` → `metrics/snapshot.py`.
+    * `overlay.py` → `overlay/window.py`.
+    * `formatting.py` → `overlay/text.py`.
+    * `vendor_dir()` → von `sensors/lhm.py` nach `app/paths.py`, weil ab M2 auch PresentMon `vendor/` braucht.
+    * Künftige Module sind schon als leere Ordner angelegt. → „Ordnerstruktur“

@@ -1,6 +1,6 @@
 """Allow ``python -m peeky``."""
 
-from peeky.main import main
+from peeky.app.main import main
 
 if __name__ == "__main__":
     main()
