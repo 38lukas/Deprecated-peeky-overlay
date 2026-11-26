@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Durchsichtiges FPS- und Hardware-Overlay für Windows"
 readme = "README.md"
 authors = [
-    { name = "Lukas Stieneke", email = "Lukas.Stieneke@agenic.com" }
+    { name = "Lukas Stieneke", email = "lukas.stieneke@gmail.com" }
 ]
 requires-python = ">=3.13,<3.14"
 dependencies = [
