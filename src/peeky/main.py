@@ -10,6 +10,7 @@ from loguru import logger
 from PySide6.QtWidgets import QApplication
 
 from peeky.overlay import OverlayWindow
+from peeky.sensors import SensorThread
 
 
 def app_data_dir() -> Path:
@@ -49,6 +50,10 @@ def main() -> None:
     app = QApplication(sys.argv)
     app.setApplicationName("Peeky")
     app.setQuitOnLastWindowClosed(True)
+
+    sensor_thread = SensorThread()
+    sensor_thread.start()
+    app.aboutToQuit.connect(sensor_thread.stop)
 
     overlay = OverlayWindow()
     overlay.show()

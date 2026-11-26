@@ -158,7 +158,10 @@ Gilt für jede Aufgabe, nicht nur beim Anlegen neuer Module:
     - RAM kommt weiter aus psutil (M1.2), LHM-Memory ist nur geöffnet.
     - In der Exe wird `vendor/` unter `sys._MEIPASS/vendor` erwartet; M6.1 muss die Dateien dorthin packen.
   - Tests in `tests/test_sensors_lhm.py`, mit echten Sensornamen aus einem Lauf auf dem Ryzen 7 PRO 8840HS.
-- [ ] M1.4 Sensorthread: einziger Thread, der .NET-Objekte anfasst. Neueste Momentaufnahme unter einem `Lock`. Fehlen DLL oder Laufzeit: Snapshot bleibt leer, Fenster läuft weiter, Log nennt den Grund. Sauberes `Close()` beim Beenden.
+- [x] M1.4 Sensorthread: einziger Thread, der .NET-Objekte anfasst. Neueste Momentaufnahme unter einem `Lock`. Fehlen DLL oder Laufzeit: Snapshot bleibt leer, Fenster läuft weiter, Log nennt den Grund. Sauberes `Close()` beim Beenden.
+  - Umgesetzt in `sensors/thread.py`: `SensorThread` mit `start()`, `stop()` und `snapshot()`. Der Thread heißt `peeky-sensors`, LHM wird nur in diesem Thread geöffnet, gelesen und geschlossen. Er liest sofort einmal, danach jede Sekunde (`interval_s`, später aus den Einstellungen). `stop()` weckt den Thread über ein `Event` sofort auf und wartet bis zu 5 s. `main.py` startet ihn vor dem Overlay und stoppt ihn über `app.aboutToQuit`. Die reine Funktion `combine()` führt psutil- und LHM-Werte zum `SensorSnapshot` zusammen.
+  - **Abweichung:** Fehlt LHM, bleibt der Snapshot nicht ganz leer. Die psutil-Werte (CPU-Last, RAM) kommen weiter, nur die LHM-Felder sind `None`. Wirft `read()` einen Fehler, gelten die LHM-Felder dieses Durchlaufs als `None`, und der Thread läuft weiter. Die ersten 3 Fehler werden mit Traceback geloggt.
+  - Tests in `tests/test_sensors_thread.py`.
 - [ ] M1.5 Overlay: Kachel per `QPainter`, `QTimer` mit 20 Hz liest das Snapshot und ruft `update()`. Fehlende Werte als „—“.
 
 **Tests:** `tests/test_sensors_format.py`: Formatierung von `None` → „—“, Einheiten (°C, %, GB, MHz).
