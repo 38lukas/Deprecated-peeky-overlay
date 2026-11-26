@@ -69,21 +69,48 @@ def test_switching_games_changes_target() -> None:
 
 def test_rows_only_from_target() -> None:
     selector = TargetSelector(OWN_PID)
-    assert selector.accept_row("Game.exe", 4242) == (False, False)  # no target yet
+    assert selector.accept_row("Game.exe", 4242, 0.0) == (False, False)  # no target yet
     selector.on_foreground(GAME)
-    assert selector.accept_row("Game.exe", 4242) == (True, False)
-    assert selector.accept_row("Other.exe", 5555) == (False, False)
+    assert selector.accept_row("Game.exe", 4242, 0.0) == (True, False)
+    assert selector.accept_row("Other.exe", 5555, 0.0) == (False, False)
+
+
+def test_chromium_gpu_process_with_same_name_counts() -> None:
+    # Measured on 2026-11-26: the VS Code window belongs to PID 16496, but its frames
+    # come from the GPU process, PID 18620, also named Code.exe.
+    selector = TargetSelector(OWN_PID)
+    selector.on_foreground(ForegroundProcess(16496, "Code.exe"))
+    assert selector.accept_row("Code.exe", 18620, 0.0) == (True, False)
+    assert selector.accept_row("code.EXE", 18620, 0.0) == (True, False)
+    assert selector.accept_row("chrome.exe", 14844, 0.0) == (False, False)
+
+
+def test_unreadable_target_name_matches_by_pid_only() -> None:
+    selector = TargetSelector(OWN_PID)
+    selector.on_foreground(ForegroundProcess(4242, None))
+    assert selector.accept_row("Game.exe", 4242, 0.0) == (True, False)
+    assert selector.accept_row("Game.exe", 9999, 0.0) == (False, False)
 
 
 def test_pinned_name_ignores_foreground_and_follows_rows() -> None:
     selector = TargetSelector(OWN_PID, pinned_name="game.EXE")
     assert selector.on_foreground(OTHER_GAME) is False
     assert selector.target is None
-    assert selector.accept_row("Other.exe", 5555) == (False, False)
-    assert selector.accept_row("Game.exe", 4242) == (True, True)
-    assert selector.accept_row("Game.exe", 4242) == (True, False)
-    assert selector.accept_row("Game.exe", 9999) == (True, True)  # game restarted
+    assert selector.accept_row("Other.exe", 5555, 0.0) == (False, False)
+    assert selector.accept_row("Game.exe", 4242, 0.0) == (True, True)
+    assert selector.accept_row("Game.exe", 4242, 1.0) == (True, False)
+    # Game restarted: the old PID has been silent for more than 2 s.
+    assert selector.accept_row("Game.exe", 9999, 3.5) == (True, True)
     assert selector.target == Target(9999, "Game.exe")
+
+
+def test_pinned_name_does_not_flap_between_two_live_processes() -> None:
+    selector = TargetSelector(OWN_PID, pinned_name="Game.exe")
+    selector.accept_row("Game.exe", 4242, 0.0)
+    for i in range(1, 200):  # launcher and game with the same exe name, both presenting
+        assert selector.accept_row("Game.exe", 9999, i * 0.01) == (False, False)
+        assert selector.accept_row("Game.exe", 4242, i * 0.01) == (True, False)
+    assert selector.target == Target(4242, "Game.exe")
 
 
 def test_picker_single_swap_chain() -> None:
@@ -123,3 +150,18 @@ def test_picker_resets_when_presentmon_clock_restarts() -> None:
     picker.add("B", 0.5)  # new PresentMon run, time starts again near 0
     assert picker.current == "B"
     assert picker.count("A") == 0
+
+
+def test_picker_switch_after_silence_counts_as_switch() -> None:
+    picker = SwapChainPicker()
+    for i in range(10):
+        picker.add("old", i * 0.01)
+    # Loading screen: nothing for 2 s, then the game presents on a new swap chain.
+    assert picker.add("new", 2.5) is True
+    assert picker.current == "new"
+
+
+def test_picker_same_swap_chain_after_pause_is_no_switch() -> None:
+    picker = SwapChainPicker()
+    picker.add("A", 0.0)
+    assert picker.add("A", 5.0) is False

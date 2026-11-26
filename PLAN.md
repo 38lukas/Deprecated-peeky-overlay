@@ -47,8 +47,8 @@ PresentMon und die Sensoren laufen neben der Oberfläche. Der Qt-Thread rechnet 
 | # | Meilenstein | Ergebnis, das du siehst | Aufwand |
 |---|---|---|---|
 | M0 | Fundament | Leeres, schwebendes, klick-durchlässiges Fenster | ✅ erledigt |
-| M1 | Sensoren | Echte CPU-, GPU- und RAM-Werte im Overlay | 1 Abend |
-| M2 | FPS live | FPS und Spielname eines laufenden Spiels | 1–2 Abende |
+| M1 | Sensoren | Echte CPU-, GPU- und RAM-Werte im Overlay | ✅ erledigt |
+| M2 | FPS live | FPS und Spielname eines laufenden Spiels | ✅ erledigt (2026-11-26) |
 | M3 | Frametimes | Graph, 1%- und 0,1%-Low, CPU-/GPU-Limit | 1–2 Abende |
 | M4 | Bedienung | Tastenkürzel, Einstellungen, Tray-Symbol, Layouts | 2 Abende |
 | M5 | Sessions & Benchmark | Aufnahmen, Auswertung, 60-s-Benchmark, CSV-Export | 2 Abende |
@@ -158,7 +158,7 @@ Gilt für jede Aufgabe:
 
 ---
 
-## M1 – Sensoren, der erste sichtbare Erfolg
+## M1 – Sensoren, der erste sichtbare Erfolg ✅
 
 **Ziel:** Das Overlay zeigt echte Hardwarewerte.
 
@@ -208,7 +208,7 @@ Gilt für jede Aufgabe:
 
 ---
 
-## M2 – FPS live über PresentMon
+## M2 – FPS live über PresentMon ✅
 
 **Ziel:** FPS und Name des Spiels im Vordergrund.
 
@@ -230,7 +230,7 @@ Gilt für jede Aufgabe:
     - Anwendungsnamen mit Komma in Anführungszeichen werden über das `csv`-Modul gelesen, aber nur dann; sonst reicht schnelles `split`.
     - Etwa 3 µs pro Zeile.
   - **Abweichung:** Zusätzlich ist eine **Zeitspalte Pflicht**, weil `FrameSample` einen Zeitstempel braucht. Gesucht wird `CPUStartTime` (2.x), `CPUStartTimeInSeconds` oder `TimeInSeconds` (1.x) in Sekunden, sonst `CPUStartTimeInMs` oder `TimeInMs` in Millisekunden, die umgerechnet werden.
-  - **Noch zu prüfen:** Alle Spaltennamen stehen als Text in `PresentMon.exe` 2.4.1. Ein echter Lauf war ohne Administratorrechte nicht möglich („access denied“). Die Reihenfolge im Testheader ist geraten, für den Parser spielt sie keine Rolle. Beim ersten Lauf als Administrator den geloggten Header (`PresentMon header: …`) prüfen.
+  - **Geprüft am 2026-11-26 (Lauf als Administrator):** Der echte Header von 2.4.1 steht jetzt im Test. Erkannt werden `MsBetweenPresents`, `SyncInterval`, `PresentMode` und `MsGPUBusy`. Die Zeit kommt in **Millisekunden** (`CPUStartTimeInMs`, daneben `TimeInMs`), der ms-Alias greift. `MsPCLatency` fehlt ohne `--track_pc_latency`, PC-Latenz bleibt daher „—“.
 - [x] M2.4 `tests/capture/test_parser.py`: feste Headerzeile im aktuellen Format und eine mit Alias `FrameTime` liefern dieselbe Frametime; `NA`-Zeile liefert nichts; fehlende optionale Spalten ergeben `None`. PresentMon wird dafür nicht gestartet.
   - Umgesetzt zusammen mit M2.3. Weitere Fälle: v1-Namen und kleingeschriebene Aliase, Zeit in ms, BOM/CRLF, Header ohne Frametime → `HeaderError`, Name mit Komma, unbrauchbare Frametimes.
 - [x] M2.5 PresentMon als Kindprozess: `PresentMon.exe --output_stdout --no_console_stats --session_name Peeky --stop_existing_session`, `CREATE_NO_WINDOW`, `bufsize=1`, Text-Modus. Lesethread Zeile für Zeile. Beim Beenden `terminate`, 2 s warten, sonst `kill`. Stirbt PresentMon unerwartet: loggen, nach 5 s einmal neu starten.
@@ -267,12 +267,25 @@ Gilt für jede Aufgabe:
   - **Änderung gegenüber M1.5:** Der GPU-Name ist nicht mehr Titel der Kachel, sondern steht als eigene Zeile über den Sensorwerten. Fehlt er, steht dort „—“.
   - Tests in `tests/metrics/test_fps.py` (`live_fps`), `tests/overlay/test_text.py`, `tests/overlay/test_window.py` (FPS erscheint, nach 1 s ohne Bild „—“) und `tests/capture/test_session.py` (fehlendes PresentMon).
 
+**Nach Review (M2):**
+- **ETW-Sitzung aufräumen:** `terminate`/`kill` beendet PresentMon hart, die ETW-Sitzung „Peeky“ lief danach weiter. Jetzt ruft `stop()` einmal `PresentMon.exe --session_name Peeky --terminate_existing_session` auf. Stürzt Peeky hart ab, räumt der nächste Start über `--stop_existing_session` auf.
+- **Festgenagelter Name:** Laufen zwei Prozesse mit demselben Namen (Launcher und Spiel), wechselt das Ziel erst, wenn der aktuelle 2 s lang keine Bilder geschickt hat. Vorher sprang es bei jeder Zeile hin und her, leerte jedes Mal den Ring und flutete das Log.
+- **Swapchain nach Ladebildschirm:** Verstummt die alte Swapchain und eine neue beginnt, gilt das jetzt als Wechsel und leert den Ring.
+- `capture/target.py` und `capture/router.py` importieren `ForegroundProcess` nur noch für die Typprüfung (`TYPE_CHECKING`), nicht mehr pywin32 zur Laufzeit.
+- `TimeoutExpired` nach `kill()` wird abgefangen und geloggt.
+- **Chromium-Programme (gefunden beim ersten Lauf als Administrator):** Bei Chrome, Edge, VS Code, Discord usw. gehört das Fenster einem anderen Prozess als dem, der zeichnet. Das ist der GPU-Prozess, gleicher Exe-Name, andere PID. Gemessen: VS Code-Fenster PID 16496, Bilder von PID 18620. Peeky verwarf deshalb alle Bilder und zeigte „—“. Jetzt zählen auch Zeilen von Prozessen mit dem Namen des Ziels. Ist der Name nicht lesbar, gilt weiter nur die PID.
+- **Offen, beim Lauf als Administrator prüfen:**
+  - **Zeichensatz:** stdout wird mit der Windows-Codepage gelesen. Prüfen, ob ein Spiel mit Umlaut im Exe-Namen richtig heißt, sonst `encoding=` festlegen.
+  - **Pufferung:** Schreibt PresentMon in Schüben von ~15–20 Zeilen, könnte ein Spiel unter ~15 FPS kurz „—“ flackern lassen. Mit einem FPS-Limit von z. B. 10 prüfen. Falls ja: Toleranz 2 s, oder `last_frame_at` aus den PresentMon-Zeitstempeln fortschreiben.
+  - **Konsole als Ziel:** Das Konsolenfenster, aus dem Peeky gestartet wird (`WindowsTerminal.exe`, `conhost.exe`, `OpenConsole.exe`), ist nicht ausgeschlossen und wird beim Start Ziel. Kandidat für die Ausschlussliste.
+
 **Tests:** `tests/metrics/test_fps.py`: 60 Abstände von 16,667 ms ergeben ≈ 60 FPS; leere Liste ergibt `None`.
 
 **Fertig, wenn:**
 - Ein Spiel oder ein Hardware-Video im Vordergrund zeigt plausible FPS und den Prozessnamen.
 - Der Desktop allein zeigt „—“.
 - Der geloggte Header enthält eine bekannte Frametime-Spalte. Abweichende Spaltennamen in die Aliase aufnehmen.
+- Nach dem Beenden listet `logman query -ets` (Konsole als Administrator) keine Sitzung „Peeky“ mehr.
 
 ---
 

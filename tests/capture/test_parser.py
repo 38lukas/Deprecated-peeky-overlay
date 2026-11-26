@@ -5,18 +5,19 @@ import pytest
 from peeky.capture import CsvLayout, HeaderError, PresentRow
 from peeky.metrics import FrameSample
 
-# Current 2.x format. Column names are taken from PresentMon 2.4.1; the order is a guess,
-# which does not matter because the parser looks columns up by name.
+# Real header of PresentMon 2.4.1, logged on the first admin run (2026-11-26).
+# Time comes in milliseconds (CPUStartTimeInMs); there is no MsPCLatency by default.
 HEADER_V2 = (
     "Application,ProcessID,SwapChainAddress,PresentRuntime,SyncInterval,PresentFlags,"
-    "AllowsTearing,PresentMode,FrameType,CPUStartTime,MsBetweenSimulationStart,"
-    "MsBetweenPresents,MsBetweenDisplayChange,MsInPresentAPI,MsRenderPresentLatency,"
-    "MsUntilDisplayed,MsPCLatency,MsCPUBusy,MsCPUWait,MsGPULatency,MsGPUTime,MsGPUBusy,"
-    "MsGPUWait,MsVideoBusy,MsAnimationError,AnimationTime,MsFlipDelay"
+    "AllowsTearing,PresentMode,TimeInMs,MsBetweenSimulationStart,MsBetweenPresents,"
+    "MsBetweenDisplayChange,MsInPresentAPI,MsRenderPresentLatency,MsUntilDisplayed,"
+    "CPUStartTimeInMs,MsBetweenAppStart,MsCPUBusy,MsCPUWait,MsGPULatency,MsGPUTime,MsGPUBusy,"
+    "MsGPUWait,MsAnimationError,AnimationTime,MsFlipDelay,MsAllInputToPhotonLatency,"
+    "MsClickToPhotonLatency"
 )
 LINE_V2 = (
-    "Game.exe,4242,0x000001F2A3B4C5D0,DXGI,0,0,1,Hardware: Independent Flip,Application,"
-    "12.345678,NA,16.6667,16.6701,0.21,5.4,22.1,NA,10.2,6.4,1.1,14.9,14.8,1.8,0.0,NA,NA,NA"
+    "Game.exe,4242,0x000001F2A3B4C5D0,DXGI,0,0,1,Hardware: Independent Flip,12345.678,NA,"
+    "16.6667,16.6701,0.21,5.4,22.1,12345.678,16.6,10.2,6.4,1.1,14.9,14.8,1.8,NA,NA,NA,NA,NA"
 )
 
 # Same frame, older layout with the alias "FrameTime" and other column order.
@@ -26,17 +27,19 @@ LINE_ALIAS = "4242,Game.exe,12.345678,0x000001F2A3B4C5D0,16.6667"
 
 def test_current_format_parses_all_fields() -> None:
     row = CsvLayout.from_header(HEADER_V2).parse(LINE_V2)
+    assert row is not None
+    assert row.frame.timestamp_s == pytest.approx(12.345678)  # CPUStartTimeInMs / 1000
     assert row == PresentRow(
         application="Game.exe",
         process_id=4242,
         swap_chain="0x000001F2A3B4C5D0",
         frame=FrameSample(
-            timestamp_s=12.345678,
+            timestamp_s=row.frame.timestamp_s,
             frametime_ms=16.6667,
             gpu_busy_ms=14.8,
             sync_interval=0,
             present_mode="Hardware: Independent Flip",
-            pc_latency_ms=None,  # "NA" in the line
+            pc_latency_ms=None,  # no MsPCLatency column in the real header
         ),
     )
 
@@ -46,7 +49,7 @@ def test_alias_frametime_gives_same_frametime() -> None:
     alias = CsvLayout.from_header(HEADER_ALIAS).parse(LINE_ALIAS)
     assert current is not None and alias is not None
     assert alias.frame.frametime_ms == current.frame.frametime_ms
-    assert alias.frame.timestamp_s == current.frame.timestamp_s
+    assert alias.frame.timestamp_s == pytest.approx(current.frame.timestamp_s)
     assert alias.process_id == current.process_id
 
 

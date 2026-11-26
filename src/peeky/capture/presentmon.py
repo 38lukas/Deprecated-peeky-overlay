@@ -26,6 +26,8 @@ PRESENTMON_ARGS = (
     "Peeky",
     "--stop_existing_session",
 )
+SESSION_CLEANUP_ARGS = ("--session_name", "Peeky", "--terminate_existing_session")
+SESSION_CLEANUP_TIMEOUT_S = 3.0
 TERMINATE_TIMEOUT_S = 2.0
 RESTART_DELAY_S = 5.0
 # A run at least this long counts as stable; the next unexpected exit may restart again.
@@ -78,11 +80,23 @@ class PresentMonProcess:
         command: Sequence[str] | None = None,
         restart_delay_s: float = RESTART_DELAY_S,
         stable_run_s: float = STABLE_RUN_S,
+        cleanup_command: Sequence[str] | None = None,
     ) -> None:
-        """``command`` replaces the whole command line (tests use a fake PresentMon)."""
+        """``command`` replaces the whole command line (tests use a fake PresentMon).
+
+        ``cleanup_command`` runs once after ``stop()`` to end the ETW session, because
+        terminating PresentMon leaves its session running. Defaults to PresentMon's
+        ``--terminate_existing_session``; with a custom ``command`` there is no default.
+        """
         self._on_row = on_row
         self._exe = exe or default_exe()
         self._command = list(command) if command else [str(self._exe), *PRESENTMON_ARGS]
+        if cleanup_command is not None:
+            self._cleanup_command: list[str] | None = list(cleanup_command)
+        elif command is None:
+            self._cleanup_command = [str(self._exe), *SESSION_CLEANUP_ARGS]
+        else:
+            self._cleanup_command = None
         self._restart_delay_s = restart_delay_s
         self._stable_run_s = stable_run_s
         self._stop = threading.Event()
@@ -123,6 +137,27 @@ class PresentMonProcess:
             else:
                 self._thread = None
                 logger.info("PresentMon stopped")
+        if self.starts > 0:
+            self._end_etw_session()
+
+    def _end_etw_session(self) -> None:
+        """Terminating PresentMon skips its own cleanup, so the ETW session "Peeky" would
+        keep running until the next start or a reboot. End it explicitly."""
+        if self._cleanup_command is None:
+            return
+        try:
+            result = subprocess.run(
+                self._cleanup_command,
+                check=False,  # a failing cleanup is only logged
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=SESSION_CLEANUP_TIMEOUT_S,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            logger.opt(exception=True).warning("Could not end the PresentMon ETW session")
+            return
+        logger.info("PresentMon ETW session cleanup finished (code {})", result.returncode)
 
     def _terminate(self, process: subprocess.Popen[str]) -> None:
         if process.poll() is not None:
@@ -133,7 +168,10 @@ class PresentMonProcess:
         except subprocess.TimeoutExpired:
             logger.warning("PresentMon did not exit within {} s, killing it", TERMINATE_TIMEOUT_S)
             process.kill()
-            process.wait(TERMINATE_TIMEOUT_S)
+            try:
+                process.wait(TERMINATE_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                logger.error("PresentMon (pid {}) could not be killed", process.pid)
 
     def _run(self) -> None:
         try:

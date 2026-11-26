@@ -155,3 +155,40 @@ def test_child_is_in_kill_on_close_job() -> None:
     finally:
         win32api.CloseHandle(handle)
         pm.stop()
+
+
+def test_etw_session_cleanup_runs_once_after_stop(tmp_path: Path) -> None:
+    counter = tmp_path / "cleanup.txt"
+    pm = PresentMonProcess(
+        Collector(),
+        command=[sys.executable, FAKE, "hang"],
+        cleanup_command=[sys.executable, FAKE, "cleanup", str(counter)],
+    )
+    pm.start()
+    wait_until(lambda: pm.starts == 1)
+    assert not counter.exists()
+    pm.stop()
+    assert counter.read_text().count("start") == 1
+
+
+def test_no_cleanup_if_presentmon_never_ran(tmp_path: Path) -> None:
+    counter = tmp_path / "cleanup.txt"
+    pm = PresentMonProcess(
+        Collector(),
+        exe=tmp_path / "PresentMon.exe",
+        cleanup_command=[sys.executable, FAKE, "cleanup", str(counter)],
+    )
+    pm.start()
+    pm.stop()
+    assert not counter.exists()
+
+
+def test_default_cleanup_uses_terminate_existing_session() -> None:
+    pm = PresentMonProcess(Collector())
+    assert pm._cleanup_command == [
+        str(default_exe()),
+        "--session_name",
+        "Peeky",
+        "--terminate_existing_session",
+    ]
+    assert PresentMonProcess(Collector(), command=["x"])._cleanup_command is None

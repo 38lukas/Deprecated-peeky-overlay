@@ -12,13 +12,16 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
 from peeky.capture.parser import PresentRow
 from peeky.capture.target import SwapChainPicker, TargetSelector
 from peeky.metrics import FrameSample, RingBuffer
-from peeky.sensors.system import ForegroundProcess
+
+if TYPE_CHECKING:  # only the type; importing sensors.system would pull in pywin32
+    from peeky.sensors.system import ForegroundProcess
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +57,9 @@ class FrameRouter:
 
     def on_row(self, row: PresentRow) -> None:
         with self._lock:
-            accepted, changed = self._selector.accept_row(row.application, row.process_id)
+            accepted, changed = self._selector.accept_row(
+                row.application, row.process_id, row.frame.timestamp_s
+            )
             if changed:
                 self._switch_target(row.application)
                 logger.info("Pinned target process: {} (pid {})", row.application, row.process_id)

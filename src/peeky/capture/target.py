@@ -11,8 +11,10 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from peeky.sensors.system import ForegroundProcess
+if TYPE_CHECKING:  # only the type; importing sensors.system would pull in pywin32
+    from peeky.sensors.system import ForegroundProcess
 
 EXCLUDED_PROCESSES = frozenset(
     name.lower()
@@ -44,9 +46,14 @@ def is_playable(process: ForegroundProcess | None, own_pid: int) -> bool:
 class TargetSelector:
     """Decides the target process. Not thread-safe; the router serialises calls."""
 
+    # With a pinned name, another process of that name only takes over after the
+    # current one sent no frame for this long (launcher + game with the same exe name).
+    PINNED_HANDOVER_S = 2.0
+
     def __init__(self, own_pid: int, pinned_name: str | None = None) -> None:
         self._own_pid = own_pid
         self._pinned = pinned_name.lower() if pinned_name else None
+        self._target_last_seen_s: float | None = None
         self.target: Target | None = None
 
     @property
@@ -63,20 +70,43 @@ class TargetSelector:
         self.target = Target(process.pid, process.name)
         return True
 
-    def accept_row(self, application: str, process_id: int) -> tuple[bool, bool]:
+    def accept_row(
+        self, application: str, process_id: int, timestamp_s: float
+    ) -> tuple[bool, bool]:
         """Is this PresentMon row from the target? Returns ``(accepted, target_changed)``.
 
-        With a pinned name, rows pick the process: a new PID with that name (game
-        restarted) becomes the target.
+        Rows count if they come from the target PID or from a process with the target's
+        exe name (Chromium GPU process, see below).
+
+        With a pinned name, rows pick the process: another PID with that name becomes the
+        target once the current one has been silent for ``PINNED_HANDOVER_S`` (game
+        restarted). Two live processes with the same name therefore do not flap.
         """
         if self._pinned is not None:
             if application.lower() != self._pinned:
                 return False, False
             if self.target is not None and self.target.pid == process_id:
+                self._target_last_seen_s = timestamp_s
                 return True, False
+            last = self._target_last_seen_s
+            if (
+                self.target is not None
+                and last is not None
+                and abs(timestamp_s - last) < self.PINNED_HANDOVER_S
+            ):
+                return False, False
             self.target = Target(process_id, application)
+            self._target_last_seen_s = timestamp_s
             return True, True
-        return self.target is not None and self.target.pid == process_id, False
+        if self.target is None:
+            return False, False
+        if self.target.pid == process_id:
+            return True, False
+        # Chromium-based apps (Chrome, Edge, VS Code, Discord, ...) present from a separate
+        # GPU process with the same exe name but another PID than the window. Accept it;
+        # the swap chain picker then keeps the busiest swap chain.
+        same_name = self.target.name is not None and application.lower() == self.target.name.lower()
+        return same_name, False
 
 
 class SwapChainPicker:
@@ -108,9 +138,14 @@ class SwapChainPicker:
         self._times.setdefault(swap_chain, deque()).append(timestamp_s)
         self._prune()
 
-        if self.current is None or self.current not in self._times:
+        if self.current is None:
             self.current = swap_chain
             return False
+        if self.current not in self._times:
+            # The old swap chain went silent (e.g. recreated after a loading screen):
+            # a switch, so the router clears the ring and frames never mix.
+            self.current = swap_chain
+            return True
         if swap_chain != self.current and len(self._times[swap_chain]) > len(
             self._times[self.current]
         ):

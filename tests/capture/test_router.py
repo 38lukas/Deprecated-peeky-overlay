@@ -104,3 +104,20 @@ def test_concurrent_rows_and_foreground_changes() -> None:
         router.status()
     thread.join()
     assert len(ring) <= ring.capacity
+
+
+def test_frames_from_chromium_gpu_process_reach_ring() -> None:
+    router, ring = make()
+    router.on_foreground(ForegroundProcess(16496, "Code.exe"))
+    router.on_row(row(pid=18620, app="Code.exe", chain="0xGPU"))
+    assert len(ring) == 1
+    assert router.status().target_name == "Code.exe"
+
+
+def test_swap_chain_recreated_after_loading_screen_clears_old_frames() -> None:
+    router, ring = make()
+    router.on_foreground(GAME)
+    for i in range(10):
+        router.on_row(row(chain="old", t=i * 0.01))
+    router.on_row(row(chain="new", t=3.0))
+    assert [f.timestamp_s for f in ring.latest()] == [3.0]
