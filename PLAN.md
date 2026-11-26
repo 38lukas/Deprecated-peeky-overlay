@@ -46,7 +46,7 @@ PresentMon und die Sensoren laufen neben der Oberfläche. Der Qt-Thread rechnet 
 
 | # | Meilenstein | Ergebnis, das du siehst | Aufwand |
 |---|---|---|---|
-| M0 | Fundament | Leeres, schwebendes, klick-durchlässiges Fenster | ✅ erledigt (eine Korrektur offen) |
+| M0 | Fundament | Leeres, schwebendes, klick-durchlässiges Fenster | ✅ erledigt |
 | M1 | Sensoren | Echte CPU-, GPU- und RAM-Werte im Overlay | 1 Abend |
 | M2 | FPS live | FPS und Spielname eines laufenden Spiels | 1–2 Abende |
 | M3 | Frametimes | Graph, 1%- und 0,1%-Low, CPU-/GPU-Limit | 1–2 Abende |
@@ -113,13 +113,15 @@ Jedes Modul hat eine Aufgabe:
 - [x] M0.10 Rahmenloses, durchsichtiges, immer oberes Fenster mit Platzhalter „Peeky“, Start bei 24/24
 - [x] M0.11 `WindowTransparentForInput`, `Tool`, `WA_ShowWithoutActivating`
 - [x] M0.12 Prüfung: bleibt vorn, Klick geht durch, nicht in Alt+Tab
-- [ ] **M0.13 Korrektur `fetch_vendor.ps1` und Lade-Test.** Stand: `vendor/` enthält nur `LibreHardwareMonitorLib.dll` aus `net8.0`, ohne Abhängigkeiten. Damit scheitert jeder Laufzeitweg, sobald LHM eine Abhängigkeit braucht.
+- [x] **M0.13 Korrektur `fetch_vendor.ps1` und Lade-Test.** Stand: `vendor/` enthält nur `LibreHardwareMonitorLib.dll` aus `net8.0`, ohne Abhängigkeiten. Damit scheitert jeder Laufzeitweg, sobald LHM eine Abhängigkeit braucht.
   - Geprüfter Paketinhalt von LibreHardwareMonitorLib 0.9.6: Builds unter `runtimes/win-x64/lib/{net472,netstandard2.0,net8.0,net9.0,net10.0}/`. Abhängigkeiten für `.NETFramework4.7.2`: DiskInfoToolkit 1.1.2, HidSharp 2.6.4, RAMSPDToolkit-NDD 1.4.2, System.Management 10.0.2, System.Memory 4.6.3, System.Threading.AccessControl 10.0.3.
   - Skript: `runtimes/win-x64/lib/net472/LibreHardwareMonitorLib.dll` nehmen. Die Abhängigkeiten **rekursiv** über die NuGet-API (`api.nuget.org/v3-flatcontainer`) auflösen: je Paket die `.nuspec`, die passende Gruppe (`.NETFramework4.7.2`, sonst nächstniedriges `net4x`, sonst `.NETStandard2.0`), daraus die DLL aus `lib/<tfm>/` (oder `runtimes/win-x64/lib/<tfm>/`). Pakete, deren Ordner nur `_._` enthält, sind Teil des Frameworks und werden übersprungen. Alle DLLs flach nach `vendor/`.
   - `vendor/README.md`: Liste aller DLLs mit Version; den Satz „pythonnet braucht eine installierte .NET-Laufzeit“ ersetzen.
   - Lade-Test als Skript `scripts/check_lhm.py` (Konsole als Administrator): `pythonnet.load("netfx")`, `vendor` in `sys.path`, `clr.AddReference("LibreHardwareMonitorLib")`, `Computer` mit CPU+GPU+Memory öffnen, einmal `Update()`, alle Sensoren mit Wert ausgeben, `Close()`.
   - **Rückfallweg**, falls der Test mit `FileLoadException`/Versionskonflikt scheitert: `pythonnet.load("coreclr")` mit dem `net8.0`-Build und dessen Abhängigkeiten. Dann wird die **.NET-8-Desktop-Laufzeit** Voraussetzung (README, Startprüfung mit klarer Fehlermeldung). Die Entscheidung hier im Plan vermerken.
   - Fertig, wenn `scripts/check_lhm.py` GPU-Name und GPU-Last ausgibt.
+  - **Entscheidung (2026-11-26):** `pythonnet.load("netfx")` mit dem `net472`-Build lädt ohne Binding-Redirects, auch ohne Administratorrechte getestet (Radeon 780M). Der Rückfallweg über .NET 8 entfällt, eine zusätzliche .NET-Installation ist nicht nötig. Der Lauf als Administrator steht noch aus.
+  - **Abweichungen:** `vendor/` enthält 13 DLLs, auch transitive Abhängigkeiten (u. a. BlackSharp.Core, System.Buffers, System.CodeDom). `System.Management` liefert das Framework selbst (`_._`), es fehlt deshalb in `vendor/`. Das Skript sucht zusätzlich in `runtimes/win/lib/<tfm>/`, weil zwei System.Security-Pakete nur dort DLLs haben. Ohne Administratorrechte liefern einige CPU-Sensoren 0,00. M1.3 muss 0 deshalb weiter als fehlend behandeln.
 
 ---
 
