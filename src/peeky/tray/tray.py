@@ -1,0 +1,72 @@
+"""Tray icon with its menu (M4.3). Without a taskbar entry this is the normal way to quit.
+
+The menu only calls the ``TrayActions`` (the ``AppController``); ``sync`` puts the check
+marks in line with the settings, also after a hotkey changed them. Sessions (M5) and the
+display check (M8) join the menu with their milestones.
+"""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+from loguru import logger
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+
+from peeky.settings import Settings
+from peeky.tray.icon import peeky_icon
+
+TOOLTIP = "Peeky"
+
+
+class TrayActions(Protocol):
+    def toggle_overlay(self) -> None: ...
+    def toggle_click_through(self) -> None: ...
+    def open_settings(self) -> None: ...
+    def quit(self) -> None: ...
+
+
+class PeekyTray:
+    def __init__(self, actions: TrayActions) -> None:
+        self._actions = actions
+        self.menu = QMenu()
+
+        self.overlay_action = QAction("Overlay anzeigen", self.menu, checkable=True)
+        self.overlay_action.setToolTip("Strg+Umschalt+F9")
+        self.overlay_action.triggered.connect(lambda _checked=False: actions.toggle_overlay())
+        self.click_through_action = QAction("Klicks durchlassen", self.menu, checkable=True)
+        self.click_through_action.setToolTip(
+            "Aus: Kachel lässt sich mit der Maus verschieben (Strg+Umschalt+F10)"
+        )
+        self.click_through_action.triggered.connect(
+            lambda _checked=False: actions.toggle_click_through()
+        )
+        self.settings_action = QAction("Einstellungen…", self.menu)
+        self.settings_action.triggered.connect(lambda _checked=False: actions.open_settings())
+        self.quit_action = QAction("Beenden", self.menu)
+        self.quit_action.triggered.connect(lambda _checked=False: actions.quit())
+
+        self.menu.addAction(self.overlay_action)
+        self.menu.addAction(self.click_through_action)
+        self.menu.addSeparator()
+        self.menu.addAction(self.settings_action)
+        self.menu.addSeparator()
+        self.menu.addAction(self.quit_action)
+        self.menu.setToolTipsVisible(True)
+
+        self.icon = QSystemTrayIcon(peeky_icon())
+        self.icon.setToolTip(TOOLTIP)
+        self.icon.setContextMenu(self.menu)
+
+    def show(self) -> None:
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            logger.warning("No system tray available; quit Peeky with Ctrl+C in the console")
+        self.icon.show()
+
+    def hide(self) -> None:
+        self.icon.hide()
+
+    def sync(self, settings: Settings) -> None:
+        """Set the check marks from the settings."""
+        self.overlay_action.setChecked(settings.overlay_visible)
+        self.click_through_action.setChecked(settings.click_through)

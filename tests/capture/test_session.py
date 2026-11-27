@@ -6,7 +6,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 from peeky.capture import FrameCapture
+from peeky.capture.parser import PresentRow
 from peeky.capture.session import FRAME_HISTORY
+from peeky.metrics import FrameSample
 from peeky.sensors.system import ForegroundProcess
 
 FAKE = str(Path(__file__).with_name("fake_presentmon.py"))
@@ -83,4 +85,34 @@ def test_missing_presentmon_keeps_watcher_running(tmp_path: Path) -> None:
         capture.stop()
         logger.remove(handler)
     assert any("PresentMon not found" in m for m in messages)
+    assert len(capture.ring) == 0
+
+
+def test_set_pinned_name_switches_target_and_clears_ring() -> None:
+    capture = FrameCapture(foreground=lambda: None)  # not started: no PresentMon
+    game = PresentRow("Game.exe", 4242, "0x1", FrameSample(timestamp_s=1.0, frametime_ms=10.0))
+    capture._router.on_foreground(ForegroundProcess(4242, "Game.exe"))
+    capture._router.on_row(game)
+    assert len(capture.ring) == 1
+
+    capture.set_pinned_name("  Other.exe ")
+    assert capture.pinned_name == "Other.exe"
+    assert len(capture.ring) == 0
+    assert capture.status().target_name is None
+    capture._router.on_row(game)
+    assert len(capture.ring) == 0  # Game.exe is no longer the target
+    other = PresentRow("Other.exe", 7, "0x2", FrameSample(timestamp_s=1.1, frametime_ms=10.0))
+    capture._router.on_row(other)
+    assert capture.status().target_name == "Other.exe"
+
+
+def test_set_pinned_name_same_name_keeps_frames_and_blank_unpins() -> None:
+    capture = FrameCapture(pinned_name="Game.exe", foreground=lambda: None)
+    capture._router.on_row(
+        PresentRow("Game.exe", 4242, "0x1", FrameSample(timestamp_s=1.0, frametime_ms=10.0))
+    )
+    capture.set_pinned_name("game.EXE")
+    assert len(capture.ring) == 1
+    capture.set_pinned_name("   ")
+    assert capture.pinned_name is None
     assert len(capture.ring) == 0

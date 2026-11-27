@@ -34,6 +34,8 @@ class CaptureStatus:
     target_name: str | None  # process name of the target, ``None`` = no target yet
     last_frame_at: float | None  # router clock (monotonic) of the newest accepted frame
     generation: int = 0  # +1 on every ring clear (new target, new swap chain, restart)
+    # Window handle of the target, once one of its windows was in the foreground (M4.5).
+    target_hwnd: int | None = None
 
 
 class FrameRouter:
@@ -51,6 +53,7 @@ class FrameRouter:
         self._target_name: str | None = None
         self._last_frame_at: float | None = None
         self._generation = 0
+        self._target_hwnd: int | None = None
 
     def on_foreground(self, process: ForegroundProcess | None) -> None:
         with self._lock:
@@ -59,6 +62,11 @@ class FrameRouter:
                 assert target is not None
                 self._switch_target(target.name)
                 logger.info("Target process: {} (pid {})", target.name, target.pid)
+            # Remember the target's window whenever it is in front; this also works for a
+            # pinned target, which ignores the foreground for choosing.
+            target = self._selector.target
+            if process is not None and process.hwnd and target and target.pid == process.pid:
+                self._target_hwnd = process.hwnd
 
     def on_row(self, row: PresentRow) -> None:
         with self._lock:
@@ -80,9 +88,17 @@ class FrameRouter:
                     self._ring.append(row.frame)
                 self._last_frame_at = self._clock()
 
+    def set_selector(self, selector: TargetSelector) -> None:
+        """Use a new target selector (pinned name changed, M4); clears target and ring."""
+        with self._lock:
+            self._selector = selector
+            self._switch_target(None)
+
     def status(self) -> CaptureStatus:
         with self._lock:
-            return CaptureStatus(self._target_name, self._last_frame_at, self._generation)
+            return CaptureStatus(
+                self._target_name, self._last_frame_at, self._generation, self._target_hwnd
+            )
 
     def _clear_ring(self) -> None:
         self._ring.clear()
@@ -93,3 +109,4 @@ class FrameRouter:
         self._picker.reset()
         self._target_name = name
         self._last_frame_at = None
+        self._target_hwnd = None

@@ -76,7 +76,7 @@ def test_foreground_resolves_name(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(system.win32gui, "GetForegroundWindow", lambda: 1234)
     monkeypatch.setattr(system.win32process, "GetWindowThreadProcessId", lambda h: (1, own_pid))
     result = foreground_process()
-    assert result == ForegroundProcess(pid=own_pid, name=psutil.Process(own_pid).name())
+    assert result == ForegroundProcess(pid=own_pid, name=psutil.Process(own_pid).name(), hwnd=1234)
 
 
 def test_foreground_vanished_process_keeps_pid(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -86,4 +86,4 @@ def test_foreground_vanished_process_keeps_pid(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(system.win32gui, "GetForegroundWindow", lambda: 1234)
     monkeypatch.setattr(system.win32process, "GetWindowThreadProcessId", lambda h: (1, 4242))
     monkeypatch.setattr(system.psutil, "Process", gone)
-    assert foreground_process() == ForegroundProcess(pid=4242, name=None)
+    assert foreground_process() == ForegroundProcess(pid=4242, name=None, hwnd=1234)

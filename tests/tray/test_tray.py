@@ -1,0 +1,72 @@
+import os
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QApplication
+
+from peeky.settings import Settings
+from peeky.tray import PeekyTray, draw_icon, peeky_icon
+
+
+@pytest.fixture(scope="module")
+def app() -> QApplication:
+    return QApplication.instance() or QApplication([])
+
+
+class FakeActions:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def toggle_overlay(self) -> None:
+        self.calls.append("toggle_overlay")
+
+    def toggle_click_through(self) -> None:
+        self.calls.append("toggle_click_through")
+
+    def open_settings(self) -> None:
+        self.calls.append("open_settings")
+
+    def quit(self) -> None:
+        self.calls.append("quit")
+
+
+@pytest.mark.parametrize("size", [16, 32, 64])
+def test_icon_draws_eyes_on_transparent_background(app: QApplication, size: int) -> None:
+    image = draw_icon(size).toImage()
+    assert image.width() == size
+    assert image.pixelColor(0, 0).alpha() == 0  # corner stays transparent
+    # The eye white is drawn somewhere in the upper half.
+    colors = {image.pixelColor(x, y).name() for x in range(size) for y in range(size // 2)}
+    assert QColor(255, 255, 255).name() in colors
+
+
+def test_icon_has_several_sizes(app: QApplication) -> None:
+    assert not peeky_icon().isNull()
+    assert len(peeky_icon().availableSizes()) >= 3
+
+
+def test_menu_texts_are_german_and_call_the_controller(app: QApplication) -> None:
+    actions = FakeActions()
+    tray = PeekyTray(actions)
+    texts = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
+    assert texts == ["Overlay anzeigen", "Klicks durchlassen", "Einstellungen…", "Beenden"]
+    assert tray.icon.toolTip() == "Peeky"
+
+    tray.overlay_action.trigger()
+    tray.click_through_action.trigger()
+    tray.settings_action.trigger()
+    tray.quit_action.trigger()
+    assert actions.calls == ["toggle_overlay", "toggle_click_through", "open_settings", "quit"]
+
+
+def test_sync_sets_check_marks_from_settings(app: QApplication) -> None:
+    tray = PeekyTray(FakeActions())
+    tray.sync(Settings(overlay_visible=False, click_through=True))
+    assert not tray.overlay_action.isChecked()
+    assert tray.click_through_action.isChecked()
+    tray.sync(Settings(overlay_visible=True, click_through=False))
+    assert tray.overlay_action.isChecked()
+    assert not tray.click_through_action.isChecked()

@@ -4,11 +4,16 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from peeky.capture.router import CaptureStatus
+from peeky.display import MonitorArea, PixelRect
 from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot
 from peeky.overlay import OverlayWindow
+from peeky.overlay.placement import free_position_from, tile_position
+from peeky.settings import Corner, FreePosition, Layout, MetricToggles, Settings
 
 
 @pytest.fixture(scope="module")
@@ -128,3 +133,175 @@ def test_graph_paints_with_frames(app: QApplication) -> None:
     overlay = OverlayWindow(frame_source=frames, clock=lambda: 100.0)
     assert len(overlay._graph_frametimes) == 240
     assert not overlay.grab().isNull()
+
+
+# --- M4.4 / M4.5: settings, placement, click-through, dragging, monitor --------------
+
+SCREEN = PixelRect(0, 0, 800, 800)  # the offscreen platform's only screen
+
+
+def no_monitor(_hwnd: int) -> MonitorArea | None:
+    raise AssertionError("no target window, Win32 must not be asked")
+
+
+def test_layouts_change_height_immediately(app: QApplication) -> None:
+    overlay = OverlayWindow(monitor_provider=no_monitor)
+    heights = {}
+    for layout in Layout:
+        overlay.apply_settings(Settings(layout=layout, overlay_visible=False))
+        heights[layout] = overlay.height()
+        assert not overlay.grab().isNull()
+    assert heights[Layout.FPS_ONLY] < heights[Layout.COMPACT] < heights[Layout.STANDARD]
+    assert heights[Layout.FPS_ONLY] < heights[Layout.BENCHMARK] < heights[Layout.STANDARD]
+
+
+def test_toggles_shrink_standard(app: QApplication) -> None:
+    overlay = OverlayWindow(monitor_provider=no_monitor)
+    full = overlay.height()
+    overlay.apply_settings(
+        Settings(metrics=MetricToggles(graph=False, cpu=False), overlay_visible=False)
+    )
+    assert overlay.height() < full
+    assert overlay.content.graph is False
+    assert [r.key for r in overlay.content.sensor_rows] == ["gpu", "vram", "ram"]
+
+
+def test_opacity_scale_refresh_and_graph_frames(app: QApplication) -> None:
+    overlay = OverlayWindow(monitor_provider=no_monitor)
+    assert overlay.windowOpacity() == pytest.approx(0.85, abs=0.01)
+    assert overlay.width() == 280
+    height = overlay.height()
+    overlay.apply_settings(
+        Settings(
+            opacity=0.5, scale_percent=200, refresh_hz=40, graph_frames=600, overlay_visible=False
+        )
+    )
+    assert overlay.windowOpacity() == pytest.approx(0.5, abs=0.01)
+    assert overlay.width() == 560
+    assert overlay.height() > 1.5 * height
+    assert overlay._timer.interval() == 25
+    assert overlay._frame_state.graph_frames == 600
+    assert not overlay.grab().isNull()
+
+
+def test_visibility_from_settings(app: QApplication) -> None:
+    overlay = OverlayWindow(monitor_provider=no_monitor)
+    assert not overlay.isVisible()  # the caller shows it
+    overlay.apply_settings(Settings())
+    assert overlay.isVisible()
+    overlay.apply_settings(Settings(overlay_visible=False))
+    assert not overlay.isVisible()
+
+
+@pytest.mark.parametrize("corner", list(Corner))
+def test_corner_placement_on_screen(app: QApplication, corner: Corner) -> None:
+    overlay = OverlayWindow(settings=Settings(corner=corner, offset_px=30))
+    size = (overlay.width(), overlay.height())
+    assert (overlay.x(), overlay.y()) == tile_position(SCREEN, size, corner, 30)
+
+
+def test_free_position_and_bottom_corner_stays_anchored_on_resize(app: QApplication) -> None:
+    overlay = OverlayWindow(settings=Settings(free_position=FreePosition(x=1.0, y=0.5)))
+    assert overlay.x() == 800 - overlay.width()
+    overlay.apply_settings(Settings(corner=Corner.BOTTOM_LEFT, layout=Layout.FPS_ONLY))
+    assert overlay.y() + overlay.height() == 800 - 24
+    overlay.hide()
+
+
+def test_set_click_through_switches_flag_and_keeps_window_shown(app: QApplication) -> None:
+    overlay = OverlayWindow()
+    overlay.show()
+    assert overlay.click_through
+    overlay.set_click_through(False)
+    assert not overlay.click_through
+    assert not overlay.windowFlags() & Qt.WindowType.WindowTransparentForInput
+    assert overlay.isVisible()
+    overlay.set_click_through(True)
+    assert overlay.windowFlags() & Qt.WindowType.WindowTransparentForInput
+    assert overlay.isVisible()
+    assert overlay.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+    overlay.hide()
+
+
+def drag(overlay: OverlayWindow, by: QPoint) -> None:
+    start = QPoint(10, 10)
+    QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(overlay, start + by)
+    QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=start + by)
+
+
+def test_drag_emits_free_position(app: QApplication) -> None:
+    overlay = OverlayWindow(settings=Settings(click_through=False, layout=Layout.FPS_ONLY))
+    overlay.show()
+    QTest.qWaitForWindowExposed(overlay)
+    dragged: list[FreePosition] = []
+    overlay.position_dragged.connect(dragged.append)
+    drag(overlay, QPoint(200, 100))
+    size = (overlay.width(), overlay.height())
+    assert (overlay.x(), overlay.y()) == (224, 124)
+    assert dragged == [free_position_from(SCREEN, size, 224, 124)]
+    # The tile keeps the dragged spot when it is re-laid out.
+    overlay.refresh()
+    assert (overlay.x(), overlay.y()) == (224, 124)
+    overlay.hide()
+
+
+def test_drag_off_screen_is_clamped(app: QApplication) -> None:
+    overlay = OverlayWindow(settings=Settings(click_through=False, layout=Layout.FPS_ONLY))
+    overlay.show()
+    QTest.qWaitForWindowExposed(overlay)
+    dragged: list[FreePosition] = []
+    overlay.position_dragged.connect(dragged.append)
+    drag(overlay, QPoint(-300, -300))
+    assert dragged == [FreePosition(x=0.0, y=0.0)]
+    assert (overlay.x(), overlay.y()) == (0, 0)
+    overlay.hide()
+
+
+def test_click_through_tile_does_not_drag(app: QApplication) -> None:
+    overlay = OverlayWindow(settings=Settings(layout=Layout.FPS_ONLY))
+    dragged: list[FreePosition] = []
+    overlay.position_dragged.connect(dragged.append)
+    drag(overlay, QPoint(100, 100))
+    assert dragged == []
+    assert (overlay.x(), overlay.y()) == (24, 24)
+
+
+def test_follows_target_monitor_and_asks_win32_only_on_change(app: QApplication) -> None:
+    calls: list[int] = []
+    area = MonitorArea("", PixelRect(0, 0, 800, 800), PixelRect(0, 0, 800, 760), True)
+
+    def provider(hwnd: int) -> MonitorArea | None:
+        calls.append(hwnd)
+        return area
+
+    frames = FakeFrames()
+    overlay = OverlayWindow(
+        frame_source=frames,
+        clock=lambda: 100.0,
+        settings=Settings(corner=Corner.BOTTOM_RIGHT, offset_px=0),
+        monitor_provider=provider,
+    )
+    assert calls == []
+    frames.state = CaptureStatus("Game.exe", None, target_hwnd=0x42)
+    for _ in range(20):
+        overlay.refresh()
+    assert calls == [0x42]  # once, on the target change
+    # Fullscreen game: the whole screen, not the work area.
+    assert overlay.y() + overlay.height() == 800
+    overlay.check_monitor()  # the 2×/s timer
+    assert calls == [0x42, 0x42]
+
+
+def test_unmatched_monitor_keeps_current_screen(app: QApplication) -> None:
+    frames = FakeFrames()
+    frames.state = CaptureStatus("Game.exe", None, target_hwnd=0x42)
+    unknown = MonitorArea("", PixelRect(5000, 0, 1920, 1080), PixelRect(5000, 0, 1920, 1080), True)
+    overlay = OverlayWindow(frame_source=frames, monitor_provider=lambda h: unknown)
+    assert (overlay.x(), overlay.y()) == (24, 24)
+
+
+def test_monitor_timer_runs_twice_per_second(app: QApplication) -> None:
+    overlay = OverlayWindow()
+    assert overlay._monitor_timer.interval() == 500
+    assert overlay._monitor_timer.isActive()

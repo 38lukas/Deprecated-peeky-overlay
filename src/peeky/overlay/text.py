@@ -68,6 +68,9 @@ def _join(*parts: str) -> str:
 class OverlayRow:
     label: str
     value: str
+    # Stable id for layouts and checkboxes (M4.4); matches the ``MetricToggles`` field
+    # names where one exists ("low_1", "cpu", ...), plus "gpu_temp".
+    key: str = ""
 
 
 def fmt_fps(value: float | None) -> str:
@@ -116,15 +119,15 @@ def frame_rows(stats: FrameStats | None, live: bool) -> tuple[OverlayRow, ...]:
     """
     s = stats if stats is not None and live else FrameStats()
     rows = [
-        OverlayRow("1%-Low", fmt_fps(s.one_percent_low)),
-        OverlayRow("0,1%-Low", fmt_fps(s.point_one_percent_low)),
-        OverlayRow("Stotterer", fmt_per_minute(s.stutters_per_minute)),
+        OverlayRow("1%-Low", fmt_fps(s.one_percent_low), "low_1"),
+        OverlayRow("0,1%-Low", fmt_fps(s.point_one_percent_low), "low_01"),
+        OverlayRow("Stotterer", fmt_per_minute(s.stutters_per_minute), "stutter"),
     ]
     if s.bound is not None:
-        rows.append(OverlayRow("Limit", fmt_bound(s.bound)))
+        rows.append(OverlayRow("Limit", fmt_bound(s.bound), "bound"))
     latency = fmt_ms(s.pc_latency_ms)
     if latency != MISSING:
-        rows.append(OverlayRow("PC-Latenz", latency))
+        rows.append(OverlayRow("PC-Latenz", latency, "pc_latency"))
     return tuple(rows)
 
 
@@ -137,6 +140,7 @@ class OverlayText:
     gpu_name: str
     rows: tuple[OverlayRow, ...]  # sensor rows under the GPU name
     frame_rows: tuple[OverlayRow, ...] = ()  # lows, stutters, limit, latency (M3.5)
+    gpu_temp: OverlayRow = OverlayRow("GPU-Temp", MISSING, "gpu_temp")  # "Kompakt" (M4.4)
 
 
 def is_stale(snapshot: SensorSnapshot, now: float, stale_after_s: float = STALE_AFTER_S) -> bool:
@@ -163,8 +167,11 @@ def overlay_text(
         fps=fmt_fps(fps),
         gpu_name=s.gpu_name or MISSING,
         frame_rows=frame_rows(frames, live=fps is not None),
+        gpu_temp=OverlayRow("GPU-Temp", fmt_temp(s.gpu_temp_c), "gpu_temp"),
         rows=(
-            OverlayRow("CPU", _join(fmt_percent(s.cpu_load_percent), fmt_temp(s.cpu_temp_c))),
+            OverlayRow(
+                "CPU", _join(fmt_percent(s.cpu_load_percent), fmt_temp(s.cpu_temp_c)), "cpu"
+            ),
             OverlayRow(
                 "GPU",
                 _join(
@@ -172,8 +179,9 @@ def overlay_text(
                     fmt_temp(s.gpu_temp_c),
                     fmt_mhz(s.gpu_clock_mhz),
                 ),
+                "gpu",
             ),
-            OverlayRow("VRAM", fmt_used_total_gb(s.vram_used_gb, s.vram_total_gb)),
-            OverlayRow("RAM", fmt_used_total_gb(s.ram_used_gb, s.ram_total_gb)),
+            OverlayRow("VRAM", fmt_used_total_gb(s.vram_used_gb, s.vram_total_gb), "vram"),
+            OverlayRow("RAM", fmt_used_total_gb(s.ram_used_gb, s.ram_total_gb), "ram"),
         ),
     )

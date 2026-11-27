@@ -33,6 +33,8 @@ class FrameCapture:
     ) -> None:
         """``command`` and ``foreground`` replace PresentMon and Windows in tests."""
         self.ring: RingBuffer[FrameSample] = RingBuffer(FRAME_HISTORY)
+        pinned_name = _clean_name(pinned_name)
+        self._pinned_name = pinned_name
         self._router = FrameRouter(self.ring, TargetSelector(os.getpid(), pinned_name))
         self._presentmon = PresentMonProcess(self._router.on_row, command=command)
         self._foreground = foreground
@@ -44,6 +46,27 @@ class FrameCapture:
 
     def status(self) -> CaptureStatus:
         return self._router.status()
+
+    @property
+    def pinned_name(self) -> str | None:
+        return self._pinned_name
+
+    def set_pinned_name(self, name: str | None) -> None:
+        """Pin another process name (``None`` or blank = follow the foreground window).
+
+        Safe while running: the target is dropped and the ring cleared, then the next
+        foreground check or PresentMon row picks the new target. Same name (any case) = no-op.
+        """
+        name = _clean_name(name)
+        old = self._pinned_name
+        if (name or "").lower() == (old or "").lower():
+            return
+        self._pinned_name = name
+        self._router.set_selector(TargetSelector(os.getpid(), name))
+        if name:
+            logger.info("Target pinned to process name {}", name)
+        else:
+            logger.info("Target pin removed; following the foreground window")
 
     def start(self) -> None:
         """Start the foreground watcher and PresentMon. A missing PresentMon is logged and
@@ -67,3 +90,9 @@ class FrameCapture:
             except Exception:  # noqa: BLE001 - keep watching; log like other threads
                 logger.exception("Foreground check failed")
             self._stop.wait(self._interval_s)
+
+
+def _clean_name(name: str | None) -> str | None:
+    if name is None:
+        return None
+    return name.strip() or None

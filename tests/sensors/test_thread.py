@@ -2,6 +2,7 @@ import threading
 import time
 from collections.abc import Callable
 
+import pytest
 from loguru import logger
 
 from peeky.metrics import SensorSnapshot
@@ -181,3 +182,32 @@ def test_unexpected_open_error_keeps_psutil_values() -> None:
     sensors.stop()
     assert sensors.snapshot().cpu_load_percent == 30.0
     assert sensors.snapshot().gpu_name is None
+
+
+def test_set_interval_takes_effect_while_running() -> None:
+    reads: list[float] = []
+
+    def clock() -> float:
+        reads.append(time.monotonic())
+        return float(len(reads))
+
+    sensors = SensorThread(
+        interval_s=0.01, lhm_factory=FakeLhm, system_factory=FakeSystem, clock=clock
+    )
+    sensors.start()
+    try:
+        wait_until(lambda: len(reads) >= 3)
+        sensors.set_interval_s(60.0)
+        assert sensors.interval_s == 60.0
+        time.sleep(0.1)  # at most one more reading after the current short wait
+        count = len(reads)
+        time.sleep(0.2)
+        assert len(reads) == count
+    finally:
+        sensors.stop()
+
+
+def test_set_interval_rejects_non_positive() -> None:
+    sensors = SensorThread()
+    with pytest.raises(ValueError):
+        sensors.set_interval_s(0)

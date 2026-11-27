@@ -67,11 +67,12 @@ def test_full_snapshot_rows() -> None:
     text = overlay_text(snapshot)
     assert text.gpu_name == "AMD Radeon 780M Graphics"
     assert text.rows == (
-        OverlayRow("CPU", "14 %  —"),
-        OverlayRow("GPU", "5 %  56 °C  800 MHz"),
-        OverlayRow("VRAM", "2,2 / 4,0 GB"),
-        OverlayRow("RAM", "22,5 / 27,7 GB"),
+        OverlayRow("CPU", "14 %  —", "cpu"),
+        OverlayRow("GPU", "5 %  56 °C  800 MHz", "gpu"),
+        OverlayRow("VRAM", "2,2 / 4,0 GB", "vram"),
+        OverlayRow("RAM", "22,5 / 27,7 GB", "ram"),
     )
+    assert text.gpu_temp == OverlayRow("GPU-Temp", "56 °C", "gpu_temp")
 
 
 @pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
@@ -125,11 +126,11 @@ def test_frame_rows_with_values() -> None:
     )
     text = overlay_text(SensorSnapshot(), fps=143.7, frames=stats)
     assert text.frame_rows == (
-        OverlayRow("1%-Low", "87"),
-        OverlayRow("0,1%-Low", "8,3"),
-        OverlayRow("Stotterer", "3/min"),
-        OverlayRow("Limit", "GPU-Limit"),
-        OverlayRow("PC-Latenz", "24 ms"),
+        OverlayRow("1%-Low", "87", "low_1"),
+        OverlayRow("0,1%-Low", "8,3", "low_01"),
+        OverlayRow("Stotterer", "3/min", "stutter"),
+        OverlayRow("Limit", "GPU-Limit", "bound"),
+        OverlayRow("PC-Latenz", "24 ms", "pc_latency"),
     )
     assert len(text.rows) == 4  # sensor rows unchanged
 
@@ -137,9 +138,9 @@ def test_frame_rows_with_values() -> None:
 def test_frame_rows_missing_values_are_dashes_and_hidden() -> None:
     rows = frame_rows(FrameStats(), live=True)
     assert rows == (
-        OverlayRow("1%-Low", MISSING),
-        OverlayRow("0,1%-Low", MISSING),
-        OverlayRow("Stotterer", MISSING),
+        OverlayRow("1%-Low", MISSING, "low_1"),
+        OverlayRow("0,1%-Low", MISSING, "low_01"),
+        OverlayRow("Stotterer", MISSING, "stutter"),
     )
 
 
@@ -182,5 +183,9 @@ def test_fmt_ms_and_per_minute() -> None:
 
 def test_limit_shown_only_with_state() -> None:
     rows = frame_rows(FrameStats(bound=BoundState.BALANCED), live=True)
-    assert rows[-1] == OverlayRow("Limit", "ausgeglichen")
+    assert rows[-1] == OverlayRow("Limit", "ausgeglichen", "bound")
     assert all(r.label != "PC-Latenz" for r in rows)
+
+
+def test_gpu_temp_missing_is_dash() -> None:
+    assert overlay_text(SensorSnapshot()).gpu_temp.value == MISSING

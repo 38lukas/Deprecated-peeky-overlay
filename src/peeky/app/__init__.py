@@ -1,6 +1,8 @@
 r"""Start and backbone: entry point, logging, file locations.
 
-- ``main``: starts logging, sensors and the overlay, shuts everything down
+- ``main``: loads settings, starts sensors, capture, overlay, tray and hotkeys, shuts
+  everything down
+- ``controller``: ``AppController``, the one place that changes settings at runtime (M4)
 - ``logs``: loguru setup
 - ``paths``: %APPDATA%\Peeky and vendor/
 

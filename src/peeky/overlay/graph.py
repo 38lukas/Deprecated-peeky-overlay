@@ -69,23 +69,26 @@ def graph_geometry(
     stutters: Sequence[bool],
     rect: Rect,
     reference_ms: float = REFERENCE_MS,
+    frames: int = GRAPH_FRAMES,
 ) -> GraphGeometry:
-    """Geometry for the newest ``GRAPH_FRAMES`` frametimes (oldest first).
+    """Geometry for the newest ``frames`` frametimes (oldest first).
 
     ``stutters`` runs parallel to ``frametimes_ms``. Invalid frametimes (≤ 0, NaN,
     infinite) are left out. An empty input gives no points, only the reference line.
     """
+    if frames < 2:
+        raise ValueError("frames must be at least 2")
     if len(frametimes_ms) != len(stutters):
         raise ValueError("frametimes_ms and stutters must have the same length")
     shown = [
         (ft, flag)
-        for ft, flag in zip(frametimes_ms[-GRAPH_FRAMES:], stutters[-GRAPH_FRAMES:], strict=True)
+        for ft, flag in zip(frametimes_ms[-frames:], stutters[-frames:], strict=True)
         if ft > 0 and math.isfinite(ft)
     ]
     scale = max([reference_ms * REFERENCE_HEADROOM, *(ft for ft, _ in shown)])
     bottom = rect.y + rect.h
-    step = rect.w / (GRAPH_FRAMES - 1)
-    first_slot = GRAPH_FRAMES - len(shown)
+    step = rect.w / (frames - 1)
+    first_slot = frames - len(shown)
 
     def y_of(ms: float) -> float:
         return bottom - ms / scale * rect.h

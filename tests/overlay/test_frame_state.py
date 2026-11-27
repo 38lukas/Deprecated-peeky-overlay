@@ -122,3 +122,28 @@ def test_no_frame_source_data() -> None:
     assert update.fps is None
     assert update.stats.one_percent_low is None
     assert update.graph_frametimes == ()
+
+
+def test_graph_frames_configurable_and_rebuilt_on_change() -> None:
+    ring = ring_of(even(1500))
+    state = FrameState(graph_frames=600)
+    assert len(state.update(LIVE, ring, now=100.0).graph_frametimes) == 600
+    state.configure(graph_frames=60, refresh_hz=20)
+    update = state.update(LIVE, ring, now=100.0)  # same frames, but new length
+    assert update.new_frames
+    assert len(update.graph_frametimes) == len(update.graph_stutters) == 60
+
+
+@pytest.mark.parametrize(("hz", "ticks"), [(20, 10), (5, 2), (60, 30), (1, 1)])
+def test_lows_interval_follows_refresh_rate(hz: int, ticks: int) -> None:
+    assert frame_state_module.lows_every_ticks(hz) == ticks
+
+
+def test_point_one_low_recomputed_per_refresh_rate() -> None:
+    ring = ring_of(even(1000))
+    state = FrameState(refresh_hz=4)  # every 2 ticks
+    assert state.update(LIVE, ring, now=100.0).stats.point_one_percent_low == pytest.approx(100)
+    ring.extend(even(5, frametime=50.0, start=10.0))  # slow, but outside the last second
+    ring.extend(even(200, start=10.25))
+    assert state.update(LIVE, ring, now=100.0).stats.point_one_percent_low == pytest.approx(100)
+    assert state.update(LIVE, ring, now=100.0).stats.point_one_percent_low == pytest.approx(20)

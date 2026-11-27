@@ -17,10 +17,15 @@ _BYTES_PER_GB = 1024**3
 
 @dataclass(frozen=True, slots=True)
 class ForegroundProcess:
-    """Process that owns the current foreground window. ``name`` is ``None`` if unreadable."""
+    """Process that owns the current foreground window. ``name`` is ``None`` if unreadable.
+
+    ``hwnd`` is the foreground window's handle (M4.5: the overlay follows its monitor);
+    ``None`` where it is not known (tests, hand-made values).
+    """
 
     pid: int
     name: str | None
+    hwnd: int | None = None
 
 
 def bytes_to_gb(value: float | None) -> float | None:
@@ -79,4 +84,4 @@ def foreground_process() -> ForegroundProcess | None:
         name: str | None = psutil.Process(pid).name()
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
         name = None
-    return ForegroundProcess(pid=pid, name=name)
+    return ForegroundProcess(pid=pid, name=name, hwnd=int(hwnd))

@@ -2,7 +2,7 @@
 
 ``FrameState.update`` reads the ring once per tick. Usually that is the newest
 ``FPS_FRAMES`` (2000) frames, enough for FPS, 1%-low, graph, limit, latency and the
-stutter tracker. Every ``LOWS_EVERY_TICKS`` ticks (2× per second) the read covers the
+stutter tracker. Every ``LOWS_INTERVAL_S`` (2× per second) the read covers the
 whole ring (10 000) and the 0,1%-low is recomputed and cached: picking the slowest of
 10 000 frames 20× per second would be wasted work for a value that changes slowly. The
 1%-low (1000 frames) is cheap and computed every tick, so it never lags behind the FPS.
@@ -33,12 +33,18 @@ from peeky.metrics.lows import POINT_ONE_PERCENT_WINDOW
 from peeky.metrics.stutter import HISTORY_FRAMES
 from peeky.overlay.text import FrameStats
 
-# Frametimes shown in the graph.
+# Frametimes shown in the graph by default (``Settings.graph_frames``, 60–1000).
 GRAPH_FRAMES = 240
 # Frames read on a normal tick; covers one second up to 2000 FPS.
 FPS_FRAMES = 2000
-# The 0,1%-low is recomputed every this many ticks (10 ticks = 0.5 s at 20 Hz).
-LOWS_EVERY_TICKS = 10
+# The 0,1%-low is recomputed about this often (10 ticks at the default 20 Hz).
+LOWS_INTERVAL_S = 0.5
+DEFAULT_REFRESH_HZ = 20
+
+
+def lows_every_ticks(refresh_hz: int) -> int:
+    """Ticks between two 0,1%-low recomputations at ``refresh_hz``."""
+    return max(1, round(refresh_hz * LOWS_INTERVAL_S))
 
 
 class FrameReader(Protocol):
@@ -53,7 +59,7 @@ class FrameUpdate:
 
     fps: float | None  # ``None`` = no frames for over 1 s ("—")
     stats: FrameStats
-    graph_frametimes: tuple[float, ...]  # newest ``GRAPH_FRAMES``, empty while not live
+    graph_frametimes: tuple[float, ...]  # newest ``graph_frames``, empty while not live
     graph_stutters: tuple[bool, ...]  # one flag per graph frametime
     new_frames: bool  # graph content changed since the previous tick
 
@@ -61,7 +67,11 @@ class FrameUpdate:
 class FrameState:
     """Frame-derived overlay state. Single-threaded: only the UI timer calls it."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self, graph_frames: int = GRAPH_FRAMES, refresh_hz: int = DEFAULT_REFRESH_HZ
+    ) -> None:
+        self._graph_frames = graph_frames
+        self._lows_every = lows_every_ticks(refresh_hz)
         self._tick = 0
         self._generation: int | None = None
         self._target: str | None = None
@@ -70,13 +80,25 @@ class FrameState:
         self._last_frame_ts: float | None = None
         self._graph: tuple[tuple[float, ...], tuple[bool, ...]] = ((), ())
 
+    @property
+    def graph_frames(self) -> int:
+        return self._graph_frames
+
+    def configure(self, graph_frames: int, refresh_hz: int) -> None:
+        """Change graph length and tick rate; the graph is rebuilt on the next update."""
+        if graph_frames != self._graph_frames:
+            self._graph_frames = graph_frames
+            self._last_frame_ts = None
+            self._graph = ((), ())
+        self._lows_every = lows_every_ticks(refresh_hz)
+
     def update(self, status: CaptureStatus, ring: FrameReader, now: float) -> FrameUpdate:
         if status.generation != self._generation or status.target_name != self._target:
             self._generation = status.generation
             self._target = status.target_name
             self._stutters.reset()
             self._tick = 0  # recompute the 0,1%-low right away
-        lows_due = self._tick % LOWS_EVERY_TICKS == 0
+        lows_due = self._tick % self._lows_every == 0
         self._tick += 1
 
         # The ring is read exactly once per tick.
@@ -109,6 +131,7 @@ class FrameState:
             self._graph = ((), ())
             return True
         # Extra history in front so the first shown frames have a full stutter median.
-        window = frametimes[-(GRAPH_FRAMES + HISTORY_FRAMES) :]
-        self._graph = (tuple(window[-GRAPH_FRAMES:]), tuple(stutter_flags(window)[-GRAPH_FRAMES:]))
+        n = self._graph_frames
+        window = frametimes[-(n + HISTORY_FRAMES) :]
+        self._graph = (tuple(window[-n:]), tuple(stutter_flags(window)[-n:]))
         return True

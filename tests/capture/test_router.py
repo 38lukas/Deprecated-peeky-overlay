@@ -183,3 +183,44 @@ def test_presentmon_restart_clears_ring() -> None:
     router.on_row(row(t=0.5))  # PresentMon restarted, clock starts near 0 again
     assert [f.timestamp_s for f in ring.latest()] == [0.5]
     assert router.status().generation == generation + 1
+
+
+def test_target_hwnd_follows_foreground_window_of_target() -> None:
+    router, _ring = make()
+    assert router.status().target_hwnd is None
+    router.on_foreground(ForegroundProcess(4242, "Game.exe", hwnd=0x10))
+    assert router.status().target_hwnd == 0x10
+    router.on_foreground(ForegroundProcess(1, "explorer.exe", hwnd=0x20))  # desktop: kept
+    assert router.status().target_hwnd == 0x10
+    router.on_foreground(ForegroundProcess(4242, "Game.exe", hwnd=0x11))  # new game window
+    assert router.status().target_hwnd == 0x11
+    router.on_foreground(ForegroundProcess(5555, "Other.exe", hwnd=0x30))
+    assert router.status().target_hwnd == 0x30
+
+
+def test_pinned_target_hwnd_known_once_its_window_is_in_front() -> None:
+    router, _ring = make(pinned="Game.exe")
+    router.on_row(row())  # pinned target chosen from rows
+    router.on_foreground(ForegroundProcess(5555, "Other.exe", hwnd=0x30))
+    assert router.status().target_hwnd is None
+    router.on_foreground(ForegroundProcess(4242, "Game.exe", hwnd=0x10))
+    assert router.status().target_hwnd == 0x10
+    router.on_row(row(pid=7777, t=10.0))  # game restarted: new pid, window unknown again
+    assert router.status().target_hwnd is None
+
+
+def test_new_selector_clears_target_and_ring() -> None:
+    router, ring = make()
+    router.on_foreground(GAME)
+    router.on_row(row(t=0.0))
+    generation = router.status().generation
+    router.set_selector(TargetSelector(1000, "Other.exe"))
+    assert len(ring) == 0
+    status = router.status()
+    assert status.target_name is None
+    assert status.generation == generation + 1
+    router.on_row(row(t=0.01))  # Game.exe no longer counts
+    assert len(ring) == 0
+    router.on_row(row(pid=5555, app="Other.exe", t=0.02))
+    assert len(ring) == 1
+    assert router.status().target_name == "Other.exe"

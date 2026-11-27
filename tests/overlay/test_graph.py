@@ -97,3 +97,12 @@ def test_draw_runs_on_image(frametimes: list[float]) -> None:
     draw_frame_graph(painter, graph_geometry(frametimes, flags, RECT))
     painter.end()
     assert image.pixel(100, 60) != 0  # background filled
+
+
+def test_graph_length_parameter() -> None:
+    g = graph_geometry([10.0] * 100, [False] * 100, Rect(0.0, 0.0, 59.0, 10.0), frames=60)
+    assert len(g.points) == 60
+    assert g.points[0][0] == pytest.approx(0.0)
+    assert g.points[-1][0] == pytest.approx(59.0)
+    with pytest.raises(ValueError):
+        graph_geometry([], [], RECT, frames=1)
