@@ -48,3 +48,9 @@ def test_no_match() -> None:
 def test_placement_rect_fullscreen_uses_whole_screen() -> None:
     assert placement_rect(PRIMARY, covers_monitor=True) == PixelRect(0, 0, 2560, 1440)
     assert placement_rect(PRIMARY, covers_monitor=False) == PixelRect(0, 0, 2560, 1392)
+
+
+def test_screen_named_after_display_falls_back_to_geometry() -> None:
+    # Seen with PySide6 6.12: one screen is called by its monitor name, not \.\DISPLAYn.
+    named = ScreenInfo("27G2G8", PixelRect(0, 0, 1920, 1080), PixelRect(0, 0, 1920, 1040), 1.0)
+    assert match_screen(area(r"\.\DISPLAY5", PixelRect(0, 0, 1920, 1080)), [named]) == 0

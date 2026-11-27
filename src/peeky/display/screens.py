@@ -7,8 +7,10 @@ the game's monitor, then places the tile in that screen's logical coordinates.
 
 Matching, most robust first:
 
-1. Device name: Qt on Windows names a screen after its GDI device (``\\\\.\\DISPLAY1``),
-   the same string as ``MONITORINFOEX.szDevice``.
+1. Device name: Qt on Windows names a screen either after its GDI device
+   (``\\\\.\\DISPLAY1``, the same string as ``MONITORINFOEX.szDevice``) or after the
+   monitor's display name (e.g. ``27G2G8``); both seen on one machine with PySide6 6.12.
+   Only the first case matches by name, the geometry check covers the second.
 2. Geometry: the screen's logical size × ``devicePixelRatio`` equals the monitor's physical
    size, and its origin equals the physical origin (Qt 6 keeps screen origins unscaled on
    Windows) or the physical origin divided by the ratio. ±2 px for rounding.

@@ -70,3 +70,14 @@ def test_sync_sets_check_marks_from_settings(app: QApplication) -> None:
     tray.sync(Settings(overlay_visible=True, click_through=False))
     assert tray.overlay_action.isChecked()
     assert not tray.click_through_action.isChecked()
+
+
+def test_double_click_opens_settings(app: QApplication) -> None:
+    from PySide6.QtWidgets import QSystemTrayIcon
+
+    actions = FakeActions()
+    tray = PeekyTray(actions)
+    tray.icon.activated.emit(QSystemTrayIcon.ActivationReason.Trigger)
+    assert actions.calls == []
+    tray.icon.activated.emit(QSystemTrayIcon.ActivationReason.DoubleClick)
+    assert actions.calls == ["open_settings"]

@@ -1,0 +1,246 @@
+"""The settings dialog (M4.6): a normal, non-modal Qt window in German.
+
+``SettingsDialog`` shows the form; OK and "Übernehmen" pass the new settings to the
+controller, "Abbrechen" changes nothing. ``SettingsDialogHost`` keeps a single dialog:
+opening it again brings the existing one to the front, and a closed dialog shows the
+current settings when it opens again. ``open_first_run`` opens it once on the first start.
+"""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+from loguru import logger
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractButton,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from peeky.dialogs.settings_form import (
+    METRIC_LABELS,
+    FormValues,
+    form_from_settings,
+    hotkey_hints,
+    int_bounds,
+    percent_bounds,
+    settings_from_form,
+)
+from peeky.settings import CORNER_LABELS, LAYOUT_LABELS, Corner, Layout, Settings
+
+TITLE = "Peeky – Einstellungen"
+
+
+class SettingsController(Protocol):
+    @property
+    def settings(self) -> Settings: ...
+    def apply(self, settings: Settings) -> None: ...
+
+
+class SettingsDialog(QDialog):
+    def __init__(self, controller: SettingsController, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._controller = controller
+        self._reset_position = False
+        self.setWindowTitle(TITLE)
+        # Closing the dialog only hides it; Peeky keeps running (quitOnLastWindowClosed off).
+        self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(self._build_metrics())
+        layout.addWidget(self._build_overlay())
+        layout.addWidget(self._build_process())
+        layout.addWidget(self._build_hotkeys())
+
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok
+            | QDialogButtonBox.StandardButton.Cancel
+            | QDialogButtonBox.StandardButton.Apply
+        )
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("OK")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Abbrechen")
+        self.buttons.button(QDialogButtonBox.StandardButton.Apply).setText("Übernehmen")
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        self.buttons.clicked.connect(self._on_button)
+        layout.addWidget(self.buttons)
+
+        self.load(controller.settings)
+
+    # --- building ---------------------------------------------------------------------
+
+    def _build_metrics(self) -> QGroupBox:
+        box = QGroupBox("Kennzahlen")
+        grid = QGridLayout(box)
+        self.metric_boxes: dict[str, QCheckBox] = {}
+        for index, (name, label) in enumerate(METRIC_LABELS.items()):
+            check = QCheckBox(label)
+            self.metric_boxes[name] = check
+            grid.addWidget(check, index // 3, index % 3)
+        hint = QLabel(f"Die Häkchen wirken nur im Layout „{LAYOUT_LABELS[Layout.STANDARD]}“.")
+        hint.setWordWrap(True)
+        grid.addWidget(hint, (len(METRIC_LABELS) + 2) // 3, 0, 1, 3)
+        return box
+
+    def _build_overlay(self) -> QGroupBox:
+        box = QGroupBox("Overlay")
+        form = QFormLayout(box)
+
+        self.layout_combo = QComboBox()
+        for value, label in LAYOUT_LABELS.items():
+            self.layout_combo.addItem(label, value)
+        form.addRow("Layout:", self.layout_combo)
+
+        self.corner_combo = QComboBox()
+        for value, label in CORNER_LABELS.items():
+            self.corner_combo.addItem(label, value)
+        self.reset_position_button = QPushButton("Position zurücksetzen")
+        self.reset_position_button.setToolTip(
+            "Verwirft die mit der Maus gezogene Position; das Overlay sitzt wieder in der Ecke."
+        )
+        self.reset_position_button.clicked.connect(self._on_reset_position)
+        corner_row = QHBoxLayout()
+        corner_row.addWidget(self.corner_combo, 1)
+        corner_row.addWidget(self.reset_position_button)
+        form.addRow("Ecke:", corner_row)
+        self.position_label = QLabel()
+        form.addRow("", self.position_label)
+
+        self.offset_spin = _spin(*int_bounds("offset_px"), " px")
+        form.addRow("Abstand zum Rand:", self.offset_spin)
+        self.opacity_spin = _spin(*percent_bounds("opacity"), " %")
+        form.addRow("Deckkraft:", self.opacity_spin)
+        self.scale_spin = _spin(*int_bounds("scale_percent"), " %")
+        form.addRow("Skalierung:", self.scale_spin)
+        return box
+
+    def _build_process(self) -> QGroupBox:
+        box = QGroupBox("Spiel")
+        form = QFormLayout(box)
+        self.process_edit = QLineEdit()
+        self.process_edit.setPlaceholderText("leer = automatisch (Vordergrund-Spiel)")
+        self.process_edit.setToolTip(
+            "Prozessname festnageln, z. B. „cs2.exe“. Leer lassen, dann folgt Peeky dem Spiel "
+            "im Vordergrund."
+        )
+        self.process_edit.setClearButtonEnabled(True)
+        form.addRow("Prozessname:", self.process_edit)
+        return box
+
+    def _build_hotkeys(self) -> QGroupBox:
+        box = QGroupBox("Tastenkürzel")
+        grid = QGridLayout(box)
+        for row, (keys, description) in enumerate(hotkey_hints()):
+            grid.addWidget(QLabel(keys), row, 0)
+            grid.addWidget(QLabel(description), row, 1)
+        grid.setColumnStretch(1, 1)
+        return box
+
+    # --- form <-> settings ------------------------------------------------------------
+
+    def load(self, settings: Settings) -> None:
+        """Show ``settings`` in the widgets and forget unsaved edits."""
+        form = form_from_settings(settings)
+        for name, check in self.metric_boxes.items():
+            check.setChecked(form.metrics.get(name, True))
+        self.layout_combo.setCurrentIndex(self.layout_combo.findData(form.layout))
+        self.corner_combo.setCurrentIndex(self.corner_combo.findData(form.corner))
+        self.offset_spin.setValue(form.offset_px)
+        self.opacity_spin.setValue(form.opacity_percent)
+        self.scale_spin.setValue(form.scale_percent)
+        self.process_edit.setText(form.pinned_process)
+        self._reset_position = False
+        self._show_position(settings)
+
+    def form_values(self) -> FormValues:
+        return FormValues(
+            metrics={name: check.isChecked() for name, check in self.metric_boxes.items()},
+            layout=Layout(self.layout_combo.currentData()),
+            corner=Corner(self.corner_combo.currentData()),
+            offset_px=self.offset_spin.value(),
+            opacity_percent=self.opacity_spin.value(),
+            scale_percent=self.scale_spin.value(),
+            pinned_process=self.process_edit.text(),
+            reset_position=self._reset_position,
+        )
+
+    def apply_changes(self) -> None:
+        """Hand the form to the controller, merged into the settings current right now."""
+        settings = settings_from_form(self.form_values(), self._controller.settings)
+        self._controller.apply(settings)
+        self.load(self._controller.settings)
+
+    # --- events -----------------------------------------------------------------------
+
+    def accept(self) -> None:
+        self.apply_changes()
+        super().accept()
+
+    def _on_button(self, button: QAbstractButton) -> None:
+        if self.buttons.buttonRole(button) == QDialogButtonBox.ButtonRole.ApplyRole:
+            self.apply_changes()
+
+    def _on_reset_position(self) -> None:
+        self._reset_position = True
+        self.position_label.setText("Freie Position wird beim Übernehmen verworfen.")
+        self.reset_position_button.setEnabled(False)
+
+    def _show_position(self, settings: Settings) -> None:
+        dragged = settings.free_position is not None
+        self.position_label.setText(
+            "Mit der Maus verschoben; eine andere Ecke setzt die Position zurück."
+            if dragged
+            else "Das Overlay sitzt in der gewählten Ecke."
+        )
+        self.reset_position_button.setEnabled(dragged)
+
+
+class SettingsDialogHost:
+    """Owns the one settings dialog; ``open`` is the controller's settings opener."""
+
+    def __init__(self, controller: SettingsController) -> None:
+        self._controller = controller
+        self.dialog: SettingsDialog | None = None
+
+    def open(self) -> SettingsDialog:
+        if self.dialog is None:
+            self.dialog = SettingsDialog(self._controller)
+        elif not self.dialog.isVisible():
+            self.dialog.load(self._controller.settings)  # show what changed meanwhile
+        self.dialog.show()  # non-modal: the overlay keeps refreshing
+        self.dialog.raise_()
+        self.dialog.activateWindow()
+        return self.dialog
+
+
+def open_first_run(controller: SettingsController, host: SettingsDialogHost) -> bool:
+    """On the first start open the dialog once and remember that, whatever the user clicks.
+
+    Returns whether the dialog was opened.
+    """
+    if controller.settings.first_run_done:
+        return False
+    logger.info("First start: opening the settings dialog")
+    controller.apply(controller.settings.model_copy(update={"first_run_done": True}))
+    host.open()
+    return True
+
+
+def _spin(low: int, high: int, suffix: str) -> QSpinBox:
+    spin = QSpinBox()
+    spin.setRange(low, high)
+    spin.setSuffix(suffix)
+    return spin

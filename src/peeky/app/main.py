@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 from peeky.app.controller import AppController
 from peeky.app.logs import setup_logging
 from peeky.capture import FrameCapture
+from peeky.dialogs import SettingsDialogHost, open_first_run
 from peeky.hotkeys import HotkeyManager, HotkeyWindow
 from peeky.overlay import OverlayWindow
 from peeky.sensors import SensorThread
@@ -52,6 +53,8 @@ def main() -> None:
         store, overlay, capture=frame_capture, sensors=sensor_thread, quit_app=app.quit
     )
     overlay.position_dragged.connect(controller.on_position_dragged)
+    settings_dialog = SettingsDialogHost(controller)
+    controller.set_settings_opener(settings_dialog.open)
 
     tray = PeekyTray(controller)
     tray.sync(settings)
@@ -69,6 +72,7 @@ def main() -> None:
         logger.info("Overlay shown at ({}, {})", overlay.x(), overlay.y())
     else:
         logger.info("Overlay hidden by settings; Ctrl+Shift+F9 or the tray shows it")
+    open_first_run(controller, settings_dialog)
 
     sys.exit(app.exec())
 

@@ -92,8 +92,12 @@ class TileStyle:
         c: TileContent,
         size: tuple[int, int],
         graph: tuple[Sequence[float], Sequence[bool], int],
-    ) -> None:
-        """Paint the tile. ``graph`` = (frametimes, stutter flags, graph length)."""
+    ) -> int:
+        """Paint the tile. ``graph`` = (frametimes, stutter flags, graph length).
+
+        Returns the y below the last painted section plus the bottom padding, which
+        equals ``height(c)`` (tested).
+        """
         m = self.m
         width, height = size
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -148,6 +152,7 @@ class TileStyle:
                 y += m.section_gap
             first = False
             y = draw(y)
+        return y + m.padding_y
 
     def _draw_big(
         self, painter: QPainter, x: int, y: int, value: str, unit: str, font: QFont

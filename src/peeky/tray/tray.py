@@ -57,6 +57,12 @@ class PeekyTray:
         self.icon = QSystemTrayIcon(peeky_icon())
         self.icon.setToolTip(TOOLTIP)
         self.icon.setContextMenu(self.menu)
+        self.icon.activated.connect(self._on_activated)
+
+    def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        """A double-click on the symbol opens the settings."""
+        if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+            self._actions.open_settings()
 
     def show(self) -> None:
         if not QSystemTrayIcon.isSystemTrayAvailable():

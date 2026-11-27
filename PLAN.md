@@ -42,7 +42,7 @@ PresentMon und die Sensoren laufen neben der Oberfläche. Der Qt-Thread rechnet 
 | M1 | Sensoren | Echte CPU-, GPU- und RAM-Werte im Overlay | ✅ erledigt |
 | M2 | FPS live | FPS und Spielname eines laufenden Spiels | ✅ erledigt (2026-11-26) |
 | M3 | Frametimes | Graph, 1%- und 0,1%-Low, CPU-/GPU-Limit | umgesetzt, Prüfung im Spiel offen |
-| M4 | Bedienung | Tastenkürzel, Einstellungen, Tray-Symbol, Layouts | 2 Abende |
+| M4 | Bedienung | Tastenkürzel, Einstellungen, Tray-Symbol, Layouts | umgesetzt, Prüfung offen |
 | M5 | Sessions & Benchmark | Aufnahmen, Auswertung, 60-s-Benchmark, CSV-Export | 2 Abende |
 | M6 | Release v0.1 | `Peeky.exe` und fertige README | 1 Abend |
 | M7 | Gaming-Extras | Psst-Hinweise, Throttling, Profile, Meme-Modus, Autostart | 2–3 Abende |
@@ -70,18 +70,18 @@ Jedes Modul ist ein **Ordner** unter `src/peeky/`, auch solange es noch leer ist
 
 ```
 src/peeky/
-  app/          main.py · logs.py · paths.py
+  app/          main.py · logs.py · paths.py · controller.py
   metrics/      snapshot.py · frames.py · ring.py · fps.py · lows.py · stutter.py · bound.py · latency.py · (M5) summary.py · (M8) vsync.py
   sensors/      system.py · lhm.py · thread.py
-  overlay/      text.py · window.py · frame_state.py · graph.py · (M4) layouts.py
+  overlay/      text.py · window.py · tile.py · frame_state.py · graph.py · layouts.py · placement.py
   capture/      parser.py · presentmon.py · target.py · router.py · session.py
-  settings/     (M4) model.py, store.py · (M7) profiles.py
-  hotkeys/      (M4)
-  tray/         (M4)
-  dialogs/      (M4) settings.py · (M5) sessions.py · (M8) display_check.py
+  settings/     model.py · store.py · (M7) profiles.py
+  hotkeys/      keys.py · manager.py
+  tray/         icon.py · tray.py
+  dialogs/      settings.py · settings_form.py · (M5) sessions.py · (M8) display_check.py
   recording/    (M5) database.py, writer.py, benchmark.py, export.py
   notify/       (M7)
-  display/      (M8)
+  display/      screens.py · monitor.py · (M8) …
 tests/          dieselben Ordner, je test_<datei>.py
 ```
 
@@ -89,18 +89,18 @@ Die Dateinamen in Klammern sind Vorschläge. Die Umsetzung darf sie anders schne
 
 | Ordner | Aufgabe |
 |---|---|
-| `app/` | `app/main.py` startet Log, Einstellungen, Qt, Threads, Tray und fährt alles beim Beenden geordnet herunter. `logs.py` richtet loguru ein. `paths.py` kennt `%APPDATA%\Peeky` und `vendor/` (auch in der Exe über `sys._MEIPASS`). Kein `__init__`-Weiterreichen, weil `app` alles andere importiert. |
+| `app/` | `app/main.py` startet Log, Einstellungen, Qt, Threads, Tray und fährt alles beim Beenden geordnet herunter. `logs.py` richtet loguru ein. `paths.py` kennt `%APPDATA%\Peeky` und `vendor/` (auch in der Exe über `sys._MEIPASS`). `controller.py` (`AppController`, ohne Qt: Store, Overlay, Capture, Sensoren; Hotkeys, Tray und Dialog rufen nur ihn). Kein `__init__`-Weiterreichen, weil `app` alles andere importiert. |
 | `metrics/` | **Rein:** Datenobjekte und Rechnungen: FPS, Lows, Stotterer, Limit-Erkennung, Zusammenfassung, Empfehlungen. Kein Qt, kein PresentMon, kein pythonnet, keine Windows-Aufrufe. |
 | `sensors/` | `system.py` (psutil, Vordergrundprozess), `lhm.py` (LibreHardwareMonitor, Sensorauswahl), `thread.py` (Sensorthread, einziger Ort mit .NET-Zugriff). |
-| `overlay/` | `text.py` (**rein:** Werte als Text, „—“, Einheiten, Dezimalkomma), `frame_state.py` (ohne Qt: Ring lesen, Lows-Zwischenspeicher, Stotterer, Graph-Daten), `graph.py` (Graph-Geometrie rein, plus Zeichnen), `window.py` (Qt-Fenster, 20-Hz-Timer, Zeichnen). |
+| `overlay/` | `text.py` (**rein:** Werte als Text, „—“, Einheiten, Dezimalkomma), `frame_state.py` (ohne Qt: Ring lesen, Lows-Zwischenspeicher, Stotterer, Graph-Daten), `graph.py` (Graph-Geometrie rein, plus Zeichnen), `layouts.py` und `placement.py` (**rein:** was je Layout sichtbar ist, Maße je Skalierung, Ecke/freie Position), `tile.py` (Kachel messen und zeichnen), `window.py` (Qt-Fenster, 20-Hz-Timer, Ziehen, Monitorwahl). |
 | `capture/` | PresentMon starten, CSV lesen, Zielprozess wählen (M2) |
-| `settings/` | pydantic-Einstellungen und Spielprofile (M4, M7) |
-| `hotkeys/` | Globale Tastenkürzel über `RegisterHotKey` (M4) |
-| `tray/` | Tray-Symbol und Menü (M4) |
-| `dialogs/` | Einstellungen, Sessions, Anzeige-Check (M4, M5, M8) |
+| `settings/` | `model.py` (pydantic-Modell, feldweise Reparatur), `store.py` (laden, atomar speichern, `SettingsStore`); Spielprofile ab M7 |
+| `hotkeys/` | `keys.py` (**rein:** Tastentabelle), `manager.py` (`RegisterHotKey` auf eigenem verstecktem `HotkeyWindow`) |
+| `tray/` | `icon.py` (Symbol per QPainter), `tray.py` (Tray-Symbol und Menü) |
+| `dialogs/` | `settings_form.py` (**rein:** Formular ↔ Settings, Grenzen aus dem Modell), `settings.py` (Einstellungsdialog); Sessions (M5), Anzeige-Check (M8) |
 | `recording/` | SQLite-Aufnahme, Benchmark, CSV-Export (M5) |
 | `notify/` | Psst-Hinweise und Meme-Modus (M7) |
-| `display/` | Monitor, Hz, Fenster randlos (M8) |
+| `display/` | `screens.py` (**rein:** Win32-Monitor ↔ Qt-Bildschirm, Platzierungsfläche), `monitor.py` (`MonitorFromWindow`); ab M8 Hz und Randlos |
 
 In den Aufgaben unten bezeichnet `capture/`, `settings/` usw. den Ordner. In welche Datei darin etwas gehört, entscheidet die Umsetzung nach diesen Regeln.
 
@@ -313,18 +313,41 @@ Gilt für jede Aufgabe:
 
 **Ziel:** Peeky lässt sich komplett ohne Konsole bedienen und beenden.
 
-- [ ] M4.1 `settings/`: pydantic-Modell in `%APPDATA%\Peeky\settings.json`, Schreiben atomar (Temp-Datei + `os.replace`). Fehlt die Datei oder ist sie ungültig: Vorgaben, Validierungsfehler wird geloggt.
+- [x] M4.1 `settings/`: pydantic-Modell in `%APPDATA%\Peeky\settings.json`, Schreiben atomar (Temp-Datei + `os.replace`). Fehlt die Datei oder ist sie ungültig: Vorgaben, Validierungsfehler wird geloggt.
+  - Umgesetzt in `settings/model.py` und `store.py`. `Settings` ist unveränderlich (frozen), Änderungen laufen über `SettingsStore.update`. Speichern über `mkstemp` im selben Ordner, `fsync`, `os.replace`.
+  - Zusätzliche Felder: `free_position` (Bruchteil des Spielraums auf dem Monitor, ohne Monitorbezug), `metrics` (Häkchen je Kennzahl), `first_run_done`.
+  - **Abweichung:** Ungültige Werte fallen **einzeln** auf ihre Vorgabe zurück, der Rest bleibt (geloggt). Nur kaputtes JSON, ein Nicht-Objekt oder eine unlesbare Datei geben ganz die Vorgaben.
   Vorgaben: Overlay sichtbar, Klicks durchlassen, Ecke oben links, Abstand 24 px, Deckkraft 0,85, Skalierung 100 %, Layout „Standard“, Graph 240 Bilder, Sensoren 1000 ms, Refresh 20 Hz, kein festgenagelter Prozess, Meme-Modus aus, Psst-Hinweise an.
-- [ ] M4.2 `hotkeys/`: `RegisterHotKey` (pywin32) auf dem Fensterhandle des Overlays, Modifikator **Strg+Umschalt**, `WM_HOTKEY` in `nativeEvent`, kein Tastatur-Hook. Schlägt eine Registrierung fehl, läuft der Rest weiter, der Log nennt die Taste.
+- [x] M4.2 `hotkeys/`: `RegisterHotKey` (pywin32) auf dem Fensterhandle des Overlays, Modifikator **Strg+Umschalt**, `WM_HOTKEY` in `nativeEvent`, kein Tastatur-Hook. Schlägt eine Registrierung fehl, läuft der Rest weiter, der Log nennt die Taste.
   - Strg+Umschalt+**F9**: Overlay ein/aus
   - Strg+Umschalt+**F10**: Klicks durchlassen ein/aus. Aus = `WindowTransparentForInput` entfernen und Fenster neu zeigen (Qt übernimmt den Flag-Wechsel erst nach `show`). Kachel ziehbar, Position wird beim Loslassen gespeichert.
   - Strg+Umschalt+**F11**: Aufnahme start/stopp (Aufnahme selbst in M5)
   - Strg+Umschalt+**F8**: Einstellungen. *(Korrektur: nicht F12 – F12 ist unter Windows für den Debugger reserviert.)*
   - Strg+Umschalt+**F7**: Benchmark (ab M5)
-- [ ] M4.3 `tray/`: `QSystemTrayIcon` mit einem per `QPainter` gezeichneten Symbol (zwei Augen, die über eine Kante schauen). Menü: Overlay ein/aus, Einstellungen, Sessions, Anzeige-Check (ab M8), Beenden. *(Neu: ohne Taskleisteneintrag ist das der einzige normale Weg zum Beenden.)*
-- [ ] M4.4 Layouts: „Nur FPS“, „Kompakt“ (FPS, 1%-Low, GPU-Temp), „Standard“ (alles), „Benchmark“ (große Zahlen). Position als Ecke (4 Ecken) + Abstand; Ziehen setzt eine freie Position.
-- [ ] M4.5 Overlay erscheint auf dem Monitor des Zielspiels (`MonitorFromWindow`), Qt-DPI pro Monitor beachten.
-- [ ] M4.6 Einstellungsdialog (normales Qt-Fenster): Häkchen je Kennzahl, Layout, Ecke, Deckkraft, Skalierung, Prozessname-Feld, Liste der Tastenkürzel als Hinweis. Öffnet sich beim ersten Start einmal.
+  - Umgesetzt in `hotkeys/keys.py` und `manager.py`, verdrahtet über `app/controller.py`. F10 und F9 speichern `click_through` bzw. `overlay_visible`, Ziehen speichert `free_position`.
+  - **Abweichung:** Die Tasten hängen an einem eigenen, nie gezeigten `HotkeyWindow`, nicht am Overlay-HWND. Ein Wechsel der Window-Flags kann das native Overlay-Fenster neu anlegen, dann wären die Tasten weg. `RegisterHotKey(None, …)` wurde verworfen: Thread-Nachrichten gehen in fremden Modal-Schleifen verloren.
+  - **Abweichung:** F11 und F7 werden erst mit M5 registriert, damit sie bis dahin keine fremden Tasten blockieren.
+- [x] M4.3 `tray/`: `QSystemTrayIcon` mit einem per `QPainter` gezeichneten Symbol (zwei Augen, die über eine Kante schauen). Menü: Overlay ein/aus, Einstellungen, Sessions, Anzeige-Check (ab M8), Beenden. *(Neu: ohne Taskleisteneintrag ist das der einzige normale Weg zum Beenden.)*
+  - Umgesetzt in `tray/icon.py` und `tray.py`. Menü: „Overlay anzeigen“, „Klicks durchlassen“ (beide abhakbar, folgen den Hotkeys), „Einstellungen…“, „Beenden“. Doppelklick öffnet die Einstellungen. `setQuitOnLastWindowClosed(False)`.
+  - **Abweichung:** „Sessions“ und „Anzeige-Check“ kommen erst mit M5 bzw. M8 ins Menü.
+- [x] M4.4 Layouts: „Nur FPS“, „Kompakt“ (FPS, 1%-Low, GPU-Temp), „Standard“ (alles), „Benchmark“ (große Zahlen). Position als Ecke (4 Ecken) + Abstand; Ziehen setzt eine freie Position.
+  - Umgesetzt in `overlay/layouts.py`, `placement.py`, `tile.py` und `window.py` (`apply_settings`, `set_click_through`, Signal `position_dragged`).
+    - „Nur FPS“: Prozess und FPS. „Kompakt“: Prozess, FPS, 1%-Low, GPU-Temp. „Standard“: alles. „Benchmark“: große FPS, 1%-Low und 0,1%-Low groß, ohne Graph und Sensoren.
+    - Die Häkchen je Kennzahl (M4.6) wirken nur im Layout „Standard“. Der Prozessname steht in jedem Layout.
+    - Skalierung wirkt auf Schriften, Breite, Abstände und Graph, nicht auf den Randabstand. `graph_frames` und `refresh_hz` werden übernommen.
+  - **Festlegung:** Die freie Position gilt auf dem Monitor des Spiels. Zieht man die Kachel bei laufendem Spiel auf einen anderen Monitor, setzt die nächste Monitorprüfung sie mit demselben Bruchteil zurück auf den Spielmonitor.
+- [x] M4.5 Overlay erscheint auf dem Monitor des Zielspiels (`MonitorFromWindow`), Qt-DPI pro Monitor beachten.
+  - Umgesetzt in `display/monitor.py` (Win32) und `display/screens.py` (rein). `ForegroundProcess.hwnd` und `CaptureStatus.target_hwnd` liefern das Zielfenster. Geprüft wird alle 500 ms und sofort bei einem Zielwechsel, verschoben nur bei einem neuen Rechteck.
+  - Füllt das Spiel seinen Monitor (randlos oder Vollbild), gilt das ganze Monitor-Rechteck, sonst der Arbeitsbereich.
+  - Zuordnung Win32 ↔ Qt erst über den Gerätenamen, sonst über die Geometrie (Größe × devicePixelRatio). `QScreen.name()` ist unter Windows mal `\\.\DISPLAYn`, mal der Monitorname (z. B. `27G2G8`), deshalb ist der Geometrie-Abgleich nötig.
+- [x] M4.6 Einstellungsdialog (normales Qt-Fenster): Häkchen je Kennzahl, Layout, Ecke, Deckkraft, Skalierung, Prozessname-Feld, Liste der Tastenkürzel als Hinweis. Öffnet sich beim ersten Start einmal.
+  - Umgesetzt in `dialogs/settings_form.py` (rein) und `dialogs/settings.py`. Nicht modal, immer nur ein Dialog, die Grenzen kommen aus dem Modell. „OK“ nimmt nicht gezeigte Felder aus dem aktuellen Stand, ein inzwischen gedrückter Hotkey wird also nicht zurückgedreht.
+  - Eine andere Ecke oder „Position zurücksetzen“ verwirft die gezogene Position. `first_run_done` wird schon beim Öffnen gesetzt.
+
+**Nach Review (M4):**
+- Plan und Ordnerstruktur nachgetragen. Tests `tests/overlay/test_tile.py` (gezeichnete gleich gemessene Höhe je Layout und Skalierung) und `tests/tray/test_icon.py` ergänzt.
+- `settings_form.py` liest die Grenzen ohne Import von `annotated_types` (keine direkte Abhängigkeit).
+- Bekannt: `SensorThread.set_interval_s` wirkt erst nach der laufenden Wartezeit (bis 10 s). Der Dialog bietet das Feld noch nicht an.
 
 **Tests:** `tests/settings/`: kaputte JSON → Vorgaben; Speichern + Laden ergibt dasselbe Modell; unbekannte Felder werden ignoriert.
 

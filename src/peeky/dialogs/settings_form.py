@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from annotated_types import Ge, Le
-
 from peeky.hotkeys.keys import HOTKEYS
 from peeky.settings import Corner, Layout, MetricToggles, Settings
 
@@ -33,12 +31,16 @@ METRIC_LABELS: dict[str, str] = {
 
 
 def field_bounds(name: str) -> tuple[float, float]:
-    """``(min, max)`` of a numeric ``Settings`` field, read from its ``Field(ge=, le=)``."""
+    """``(min, max)`` of a numeric ``Settings`` field, read from its ``Field(ge=, le=)``.
+
+    pydantic stores the bounds as metadata objects with a ``ge``/``le`` attribute; reading
+    the attribute avoids importing ``annotated_types``, which is not a direct dependency.
+    """
     low = high = None
     for item in Settings.model_fields[name].metadata:
-        if isinstance(item, Ge):
+        if getattr(item, "ge", None) is not None:
             low = item.ge
-        elif isinstance(item, Le):
+        if getattr(item, "le", None) is not None:
             high = item.le
     if low is None or high is None:
         raise ValueError(f"settings field {name!r} has no ge/le bounds")
