@@ -165,3 +165,12 @@ def test_picker_same_swap_chain_after_pause_is_no_switch() -> None:
     picker = SwapChainPicker()
     picker.add("A", 0.0)
     assert picker.add("A", 5.0) is False
+
+
+def test_picker_restart_asks_router_to_clear_even_on_same_swap_chain() -> None:
+    picker = SwapChainPicker()
+    for i in range(50):
+        picker.add("A", 100.0 + i * 0.01)
+    assert picker.add("A", 0.5) is True  # PresentMon restarted, same swap chain address
+    assert picker.current == "A"
+    assert picker.add("A", 0.51) is False

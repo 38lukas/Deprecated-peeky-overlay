@@ -1,15 +1,20 @@
 import pytest
 
-from peeky.metrics import SensorSnapshot
+from peeky.metrics import BoundState, SensorSnapshot
 from peeky.overlay.text import (
     MISSING,
+    FrameStats,
     OverlayRow,
+    fmt_bound,
     fmt_fps,
     fmt_gb,
     fmt_mhz,
+    fmt_ms,
+    fmt_per_minute,
     fmt_percent,
     fmt_temp,
     fmt_used_total_gb,
+    frame_rows,
     is_stale,
     overlay_text,
 )
@@ -108,3 +113,74 @@ def test_process_and_fps_on_tile() -> None:
     text = overlay_text(SensorSnapshot(), process="Game.exe", fps=143.7)
     assert text.process == "Game.exe"
     assert text.fps == "144"
+
+
+def test_frame_rows_with_values() -> None:
+    stats = FrameStats(
+        one_percent_low=87.4,
+        point_one_percent_low=8.26,
+        stutters_per_minute=3,
+        bound=BoundState.GPU,
+        pc_latency_ms=23.6,
+    )
+    text = overlay_text(SensorSnapshot(), fps=143.7, frames=stats)
+    assert text.frame_rows == (
+        OverlayRow("1%-Low", "87"),
+        OverlayRow("0,1%-Low", "8,3"),
+        OverlayRow("Stotterer", "3/min"),
+        OverlayRow("Limit", "GPU-Limit"),
+        OverlayRow("PC-Latenz", "24 ms"),
+    )
+    assert len(text.rows) == 4  # sensor rows unchanged
+
+
+def test_frame_rows_missing_values_are_dashes_and_hidden() -> None:
+    rows = frame_rows(FrameStats(), live=True)
+    assert rows == (
+        OverlayRow("1%-Low", MISSING),
+        OverlayRow("0,1%-Low", MISSING),
+        OverlayRow("Stotterer", MISSING),
+    )
+
+
+def test_zero_stutters_is_a_value() -> None:
+    assert frame_rows(FrameStats(stutters_per_minute=0), live=True)[2].value == "0/min"
+
+
+def test_not_live_hides_limit_and_latency_and_dashes_the_rest() -> None:
+    stats = FrameStats(87.0, 50.0, 2, BoundState.CPU, 30.0)
+    rows = frame_rows(stats, live=False)
+    assert [r.label for r in rows] == ["1%-Low", "0,1%-Low", "Stotterer"]
+    assert all(r.value == MISSING for r in rows)
+    assert overlay_text(SensorSnapshot(), fps=None, frames=stats).frame_rows == rows
+
+
+def test_no_frame_stats_gives_dash_rows() -> None:
+    text = overlay_text(SensorSnapshot(), fps=60.0)
+    assert [r.value for r in text.frame_rows] == [MISSING] * 3
+
+
+@pytest.mark.parametrize(
+    ("state", "label"),
+    [
+        (BoundState.GPU, "GPU-Limit"),
+        (BoundState.CPU, "CPU-Limit"),
+        (BoundState.BALANCED, "ausgeglichen"),
+        (None, MISSING),
+    ],
+)
+def test_fmt_bound(state: BoundState | None, label: str) -> None:
+    assert fmt_bound(state) == label
+
+
+def test_fmt_ms_and_per_minute() -> None:
+    assert fmt_ms(None) == MISSING
+    assert fmt_ms(12.4) == "12 ms"
+    assert fmt_per_minute(None) == MISSING
+    assert fmt_per_minute(12) == "12/min"
+
+
+def test_limit_shown_only_with_state() -> None:
+    rows = frame_rows(FrameStats(bound=BoundState.BALANCED), live=True)
+    assert rows[-1] == OverlayRow("Limit", "ausgeglichen")
+    assert all(r.label != "PC-Latenz" for r in rows)

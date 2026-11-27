@@ -10,6 +10,19 @@ import math
 from collections.abc import Sequence
 
 NO_FRAMES_AFTER_S = 1.0
+# A frame this long is a pause (game minimised, pause menu, target back in front), not a
+# slow frame: PresentMon reports the whole pause as its frametime. Same threshold as the
+# overlay's "no frames" rule, so anything longer was shown as "—" anyway.
+GAP_FRAME_MS = NO_FRAMES_AFTER_S * 1000.0
+
+
+def is_gap_frame(frametime_ms: float) -> bool:
+    """``True`` if the frame ends a pause (frametime > ``GAP_FRAME_MS``).
+
+    Such frames must not enter the frame history: one 30-s "frame" would ruin the lows
+    for minutes, count as a stutter and flatten the graph.
+    """
+    return frametime_ms > GAP_FRAME_MS
 
 
 def live_fps(

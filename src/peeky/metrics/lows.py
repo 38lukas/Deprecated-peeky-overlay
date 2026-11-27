@@ -49,3 +49,15 @@ def one_percent_low(frametimes_ms: Sequence[float]) -> float | None:
 def point_one_percent_low(frametimes_ms: Sequence[float]) -> float | None:
     """0.1%-low over the newest 10 000 frames; ``None`` below 1000 valid frames."""
     return low_fps(frametimes_ms[-POINT_ONE_PERCENT_WINDOW:], 0.001, POINT_ONE_PERCENT_MIN_FRAMES)
+
+
+def cap_to_fps(low: float | None, fps: float | None) -> float | None:
+    """A low as shown: at most the current FPS.
+
+    Below ~10 FPS the last second holds fewer frames than the slowest 1 % of the last
+    1000, so the 1%-low can come out above the FPS. The overlay never shows that.
+    ``None`` stays ``None``; without FPS the low is returned unchanged.
+    """
+    if low is None or fps is None:
+        return low
+    return min(low, fps)

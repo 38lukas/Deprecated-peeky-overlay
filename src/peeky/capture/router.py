@@ -3,7 +3,10 @@
 ``on_row`` runs on the PresentMon reader thread, ``on_foreground`` on the foreground
 watcher thread, ``status`` on the UI thread; one lock serialises them. Only frames of
 the target process's chosen swap chain reach the ring. A new target or a new swap chain
-clears the ring, so FPS never mix two sources.
+clears the ring, so FPS never mix two sources; ``CaptureStatus.generation`` counts these
+clears so the overlay can reset its own state. Frames that end a pause
+(``metrics.is_gap_frame``) still count as "the game presents again" but stay out of the
+ring.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from loguru import logger
 
 from peeky.capture.parser import PresentRow
 from peeky.capture.target import SwapChainPicker, TargetSelector
-from peeky.metrics import FrameSample, RingBuffer
+from peeky.metrics import FrameSample, RingBuffer, is_gap_frame
 
 if TYPE_CHECKING:  # only the type; importing sensors.system would pull in pywin32
     from peeky.sensors.system import ForegroundProcess
@@ -30,6 +33,7 @@ class CaptureStatus:
 
     target_name: str | None  # process name of the target, ``None`` = no target yet
     last_frame_at: float | None  # router clock (monotonic) of the newest accepted frame
+    generation: int = 0  # +1 on every ring clear (new target, new swap chain, restart)
 
 
 class FrameRouter:
@@ -46,6 +50,7 @@ class FrameRouter:
         self._lock = threading.Lock()
         self._target_name: str | None = None
         self._last_frame_at: float | None = None
+        self._generation = 0
 
     def on_foreground(self, process: ForegroundProcess | None) -> None:
         with self._lock:
@@ -68,18 +73,23 @@ class FrameRouter:
             if self._target_name is None:
                 self._target_name = row.application  # foreground name was unreadable
             if self._picker.add(row.swap_chain, row.frame.timestamp_s):
-                self._ring.clear()
-                logger.info("Switched to swap chain {}", row.swap_chain)
+                self._clear_ring()
+                logger.info("Swap chain {} (switch or PresentMon restart)", row.swap_chain)
             if row.swap_chain == self._picker.current:
-                self._ring.append(row.frame)
+                if not is_gap_frame(row.frame.frametime_ms):
+                    self._ring.append(row.frame)
                 self._last_frame_at = self._clock()
 
     def status(self) -> CaptureStatus:
         with self._lock:
-            return CaptureStatus(self._target_name, self._last_frame_at)
+            return CaptureStatus(self._target_name, self._last_frame_at, self._generation)
+
+    def _clear_ring(self) -> None:
+        self._ring.clear()
+        self._generation += 1
 
     def _switch_target(self, name: str | None) -> None:
-        self._ring.clear()
+        self._clear_ring()
         self._picker.reset()
         self._target_name = name
         self._last_frame_at = None

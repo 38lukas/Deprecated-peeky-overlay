@@ -2,7 +2,13 @@ import math
 
 import pytest
 
-from peeky.metrics import fps_last_second, low_fps, one_percent_low, point_one_percent_low
+from peeky.metrics import (
+    cap_to_fps,
+    fps_last_second,
+    low_fps,
+    one_percent_low,
+    point_one_percent_low,
+)
 
 
 def test_one_slow_frame_in_a_hundred() -> None:
@@ -70,3 +76,22 @@ def test_low_is_never_above_average_fps() -> None:
     avg = fps_last_second(frametimes)
     assert low is not None and avg is not None
     assert low <= avg
+
+
+def test_cap_to_fps() -> None:
+    assert cap_to_fps(45.0, 60.0) == 45.0
+    assert cap_to_fps(12.0, 8.0) == 8.0  # 1%-low above the FPS is shown as the FPS
+    assert cap_to_fps(None, 60.0) is None
+    assert cap_to_fps(45.0, None) == 45.0
+    assert cap_to_fps(None, None) is None
+
+
+def test_one_percent_low_above_fps_at_low_frame_rates_is_capped() -> None:
+    # 1000 frames at 100 FPS, then 5 frames at 5 FPS: the last second holds 5 frames,
+    # the slowest 10 of the last 1000 include 5 fast ones, so the raw 1%-low > FPS.
+    frametimes = [10.0] * 1000 + [200.0] * 5
+    fps = fps_last_second(frametimes)
+    low = one_percent_low(frametimes)
+    assert fps is not None and low is not None
+    assert low > fps
+    assert cap_to_fps(low, fps) == fps

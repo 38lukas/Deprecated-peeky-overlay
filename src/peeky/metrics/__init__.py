@@ -3,18 +3,21 @@
 - ``snapshot``: SensorSnapshot (M1.1)
 - ``frames``: FrameSample (M2.1)
 - ``ring``: RingBuffer, fixed capacity, thread-safe (M2.1)
-- ``fps``: fps_last_second (M2.2), live_fps with the 1-s "no frames" rule (M2.7)
-- ``lows``: low_fps, one_percent_low, point_one_percent_low (M3.1)
+- ``fps``: fps_last_second (M2.2), live_fps with the 1-s "no frames" rule (M2.7),
+  is_gap_frame (pause frames stay out of the ring)
+- ``lows``: low_fps, one_percent_low, point_one_percent_low, cap_to_fps (M3.1)
 - ``stutter``: stutter_flags, stutter_count, StutterTracker for "per minute" (M3.2)
 - ``bound``: BoundState, bound_state from GPU-Busy (M3.3)
+- ``latency``: pc_latency_ms, median over the last second (M3.5)
 
 Coming: session summary (M5), VSync detection (M8).
 """
 
 from peeky.metrics.bound import BoundState, bound_state
-from peeky.metrics.fps import fps_last_second, live_fps
+from peeky.metrics.fps import fps_last_second, is_gap_frame, live_fps
 from peeky.metrics.frames import FrameSample
-from peeky.metrics.lows import low_fps, one_percent_low, point_one_percent_low
+from peeky.metrics.latency import pc_latency_ms
+from peeky.metrics.lows import cap_to_fps, low_fps, one_percent_low, point_one_percent_low
 from peeky.metrics.ring import RingBuffer
 from peeky.metrics.snapshot import SensorSnapshot
 from peeky.metrics.stutter import StutterTracker, stutter_count, stutter_flags
@@ -26,10 +29,13 @@ __all__ = [
     "SensorSnapshot",
     "StutterTracker",
     "bound_state",
+    "cap_to_fps",
     "fps_last_second",
+    "is_gap_frame",
     "live_fps",
     "low_fps",
     "one_percent_low",
+    "pc_latency_ms",
     "point_one_percent_low",
     "stutter_count",
     "stutter_flags",

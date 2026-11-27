@@ -46,7 +46,7 @@ def test_process_change_clears_fps_window() -> None:
         router.on_row(row(t=i * 0.01))
     router.on_foreground(ForegroundProcess(5555, "Other.exe"))
     assert len(ring) == 0
-    assert router.status() == CaptureStatus("Other.exe", None)
+    assert router.status() == CaptureStatus("Other.exe", None, generation=2)
 
 
 def test_desktop_in_between_keeps_frames() -> None:
@@ -121,3 +121,65 @@ def test_swap_chain_recreated_after_loading_screen_clears_old_frames() -> None:
         router.on_row(row(chain="old", t=i * 0.01))
     router.on_row(row(chain="new", t=3.0))
     assert [f.timestamp_s for f in ring.latest()] == [3.0]
+
+
+def gap_row(t: float, frametime: float, chain: str = "0x1") -> PresentRow:
+    return PresentRow("Game.exe", 4242, chain, FrameSample(timestamp_s=t, frametime_ms=frametime))
+
+
+def test_frame_after_pause_updates_last_frame_but_stays_out_of_ring() -> None:
+    router, ring = make()
+    router.on_foreground(GAME)
+    router.on_row(row(t=0.0))
+    before = router.status().last_frame_at
+    router.on_row(gap_row(t=30.0, frametime=30_000.0))  # game was minimised for 30 s
+    assert [f.timestamp_s for f in ring.latest()] == [0.0]
+    after = router.status().last_frame_at
+    assert before is not None and after is not None and after > before
+    router.on_row(row(t=30.01))
+    assert [f.timestamp_s for f in ring.latest()] == [0.0, 30.01]
+
+
+def test_gap_frame_still_counts_for_swap_chain_picker() -> None:
+    router, ring = make()
+    router.on_foreground(GAME)
+    for i in range(10):
+        router.on_row(row(chain="old", t=i * 0.01))
+    # New swap chain after a loading screen; its first frame carries the whole pause.
+    router.on_row(gap_row(t=3.0, frametime=2900.0, chain="new"))
+    assert len(ring) == 0  # switch cleared the ring, gap frame not added
+    router.on_row(row(chain="new", t=3.01))
+    assert [f.timestamp_s for f in ring.latest()] == [3.01]
+
+
+def test_generation_counts_every_ring_clear() -> None:
+    router, _ = make()
+    assert router.status().generation == 0
+    router.on_foreground(GAME)  # new target
+    assert router.status().generation == 1
+    router.on_row(row(chain="a", t=0.0))
+    router.on_row(row(chain="b", t=0.01))
+    router.on_row(row(chain="b", t=0.02))  # swap chain switch
+    assert router.status().generation == 2
+    router.on_row(row(chain="b", t=0.03))  # nothing cleared
+    assert router.status().generation == 2
+
+
+def test_pinned_same_name_new_pid_bumps_generation() -> None:
+    router, _ = make(pinned="Game.exe")
+    router.on_row(row(pid=1, t=0.0))
+    first = router.status().generation
+    router.on_row(row(pid=2, t=5.0))  # game restarted: same name, new PID
+    assert router.status().generation == first + 1
+    assert router.status().target_name == "Game.exe"
+
+
+def test_presentmon_restart_clears_ring() -> None:
+    router, ring = make()
+    router.on_foreground(GAME)
+    for i in range(20):
+        router.on_row(row(t=100.0 + i * 0.01))
+    generation = router.status().generation
+    router.on_row(row(t=0.5))  # PresentMon restarted, clock starts near 0 again
+    assert [f.timestamp_s for f in ring.latest()] == [0.5]
+    assert router.status().generation == generation + 1

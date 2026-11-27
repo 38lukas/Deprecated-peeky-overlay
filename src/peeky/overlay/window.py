@@ -1,7 +1,9 @@
 """Overlay window and painting.
 
 A 20 Hz QTimer pulls the newest sensor snapshot and frames and repaints only when the
-text changed. No Qt signal per frame or per sensor reading.
+text changed or new frames arrived (graph). No Qt signal per frame or per sensor reading.
+The frame values (lows, stutters, graph data, latency) come from ``FrameState``, which
+reads the ring once per tick; this module only asks it and paints.
 """
 
 from __future__ import annotations
@@ -15,8 +17,10 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, Q
 from PySide6.QtWidgets import QWidget
 
 from peeky.capture.router import CaptureStatus
-from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot, live_fps
-from peeky.overlay.text import OverlayText, overlay_text
+from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot
+from peeky.overlay.frame_state import FrameState
+from peeky.overlay.graph import Rect, draw_frame_graph, graph_geometry
+from peeky.overlay.text import FrameStats, OverlayRow, OverlayText, overlay_text
 
 # Dark tile fill; alpha ~220 keeps text readable over bright games.
 _TILE_BG = QColor(20, 22, 28, 220)
@@ -27,11 +31,11 @@ _TILE_PADDING_X = 16
 _TILE_PADDING_Y = 12
 _TILE_WIDTH = 280
 _LABEL_WIDTH = 52
+_FRAME_LABEL_WIDTH = 76  # "0,1%-Low", "Stotterer", "PC-Latenz" are wider
+_GRAPH_HEIGHT = 52
 _ROW_GAP = 2
 _SECTION_GAP = 8
 _REFRESH_HZ = 20
-# Frames handed to the FPS calculation; covers one second up to 2000 FPS.
-_FPS_FRAMES = 2000
 
 
 class FrameSource(Protocol):
@@ -73,6 +77,12 @@ class OverlayWindow(QWidget):
         self._snapshot_source = snapshot_source
         self._frame_source = frame_source
         self._clock = clock
+        # Frame state, touched only by the UI timer.
+        self._frame_state = FrameState()
+        self._graph_frametimes: tuple[float, ...] = ()
+        self._graph_stutters: tuple[bool, ...] = ()
+        self._new_frames = False
+
         self._process_font = _font(10)
         self._fps_font = _font(26, bold=True)
         self._unit_font = _font(11)
@@ -93,11 +103,13 @@ class OverlayWindow(QWidget):
         return self._text
 
     def refresh(self) -> None:
-        """Pull the newest data; repaint only if the shown text changed."""
+        """Pull the newest data; repaint if the text changed or new frames arrived."""
         text = self._current_text()
-        if text == self._text:
+        if text == self._text and not self._new_frames:
             return
-        rows_changed = len(text.rows) != len(self._text.rows)
+        rows_changed = len(text.rows) != len(self._text.rows) or len(text.frame_rows) != len(
+            self._text.frame_rows
+        )
         self._text = text
         if rows_changed:
             self._resize_to_text()
@@ -107,12 +119,18 @@ class OverlayWindow(QWidget):
         now = self._clock()
         process: str | None = None
         fps: float | None = None
+        stats: FrameStats | None = None
         if self._frame_source is not None:
             status = self._frame_source.status()
-            frames = self._frame_source.ring.latest(_FPS_FRAMES)
             process = status.target_name
-            fps = live_fps([f.frametime_ms for f in frames], status.last_frame_at, now)
-        return overlay_text(self._snapshot_source(), now=now, process=process, fps=fps)
+            update = self._frame_state.update(status, self._frame_source.ring, now)
+            fps, stats = update.fps, update.stats
+            self._new_frames = update.new_frames
+            self._graph_frametimes = update.graph_frametimes
+            self._graph_stutters = update.graph_stutters
+        return overlay_text(
+            self._snapshot_source(), now=now, process=process, fps=fps, frames=stats
+        )
 
     def _line_height(self) -> int:
         return QFontMetrics(self._row_font).height() + _ROW_GAP
@@ -122,6 +140,10 @@ class OverlayWindow(QWidget):
             2 * _TILE_PADDING_Y
             + QFontMetrics(self._process_font).height()
             + QFontMetrics(self._fps_font).height()
+            + _SECTION_GAP
+            + _GRAPH_HEIGHT
+            + _SECTION_GAP
+            + len(self._text.frame_rows) * self._line_height()
             + _SECTION_GAP
             + QFontMetrics(self._title_font).height()
             + _ROW_GAP
@@ -163,15 +185,38 @@ class OverlayWindow(QWidget):
         painter.drawText(x + fps_metrics.horizontalAdvance(self._text.fps) + 6, baseline, "FPS")
         y += fps_metrics.height() + _SECTION_GAP
 
+        # Frametime graph, then lows, stutters, limit, latency.
+        geometry = graph_geometry(
+            self._graph_frametimes,
+            self._graph_stutters,
+            Rect(float(x), float(y), float(inner_width), float(_GRAPH_HEIGHT)),
+        )
+        draw_frame_graph(painter, geometry)
+        y += _GRAPH_HEIGHT + _SECTION_GAP
+        y = self._draw_rows(painter, x, y, inner_width, self._text.frame_rows, _FRAME_LABEL_WIDTH)
+        y += _SECTION_GAP
+
         # GPU name, then the sensor rows.
         y = self._draw_line(
             painter, x, y, inner_width, self._text.gpu_name, self._title_font, _TILE_TEXT
         )
         y += _ROW_GAP
+        self._draw_rows(painter, x, y, inner_width, self._text.rows, _LABEL_WIDTH)
+
+    def _draw_rows(
+        self,
+        painter: QPainter,
+        x: int,
+        y: int,
+        width: int,
+        rows: tuple[OverlayRow, ...],
+        label_width: int,
+    ) -> int:
+        """Draw label/value rows; return the y below them."""
         row_metrics = QFontMetrics(self._row_font)
         value_metrics = QFontMetrics(self._value_font)
-        value_width = inner_width - _LABEL_WIDTH
-        for row in self._text.rows:
+        value_width = width - label_width
+        for row in rows:
             baseline = y + row_metrics.ascent()
             painter.setFont(self._row_font)
             painter.setPen(_TILE_LABEL)
@@ -179,8 +224,9 @@ class OverlayWindow(QWidget):
             painter.setFont(self._value_font)
             painter.setPen(_TILE_TEXT)
             value = value_metrics.elidedText(row.value, Qt.TextElideMode.ElideRight, value_width)
-            painter.drawText(x + _LABEL_WIDTH, baseline, value)
+            painter.drawText(x + label_width, baseline, value)
             y += self._line_height()
+        return y
 
     @staticmethod
     def _draw_line(

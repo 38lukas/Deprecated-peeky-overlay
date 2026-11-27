@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from peeky.metrics import SensorSnapshot
+from peeky.metrics import BoundState, SensorSnapshot
 
 MISSING = "—"
 
@@ -77,6 +77,57 @@ def fmt_fps(value: float | None) -> str:
     return _number(value, 0)
 
 
+BOUND_TEXT = {
+    BoundState.GPU: "GPU-Limit",
+    BoundState.CPU: "CPU-Limit",
+    BoundState.BALANCED: "ausgeglichen",
+}
+
+
+def fmt_bound(state: BoundState | None) -> str:
+    return MISSING if state is None else BOUND_TEXT[state]
+
+
+def fmt_per_minute(count: int | None) -> str:
+    """Stutters as "3/min"; "—" if missing."""
+    return MISSING if count is None else f"{count}/min"
+
+
+def fmt_ms(value: float | None) -> str:
+    return _with_unit(value, 0, "ms")
+
+
+@dataclass(frozen=True, slots=True)
+class FrameStats:
+    """Frame values besides the FPS; ``None`` = not available."""
+
+    one_percent_low: float | None = None
+    point_one_percent_low: float | None = None
+    stutters_per_minute: int | None = None
+    bound: BoundState | None = None
+    pc_latency_ms: float | None = None
+
+
+def frame_rows(stats: FrameStats | None, live: bool) -> tuple[OverlayRow, ...]:
+    """Rows under the graph. ``live`` is False when no frames arrive (FPS "—").
+
+    Lows and stutters are always shown ("—" if missing or not live). "Limit" and
+    "PC-Latenz" are hidden when their value is missing or no frames arrive.
+    """
+    s = stats if stats is not None and live else FrameStats()
+    rows = [
+        OverlayRow("1%-Low", fmt_fps(s.one_percent_low)),
+        OverlayRow("0,1%-Low", fmt_fps(s.point_one_percent_low)),
+        OverlayRow("Stotterer", fmt_per_minute(s.stutters_per_minute)),
+    ]
+    if s.bound is not None:
+        rows.append(OverlayRow("Limit", fmt_bound(s.bound)))
+    latency = fmt_ms(s.pc_latency_ms)
+    if latency != MISSING:
+        rows.append(OverlayRow("PC-Latenz", latency))
+    return tuple(rows)
+
+
 @dataclass(frozen=True, slots=True)
 class OverlayText:
     """Everything the tile shows, already as text."""
@@ -84,7 +135,8 @@ class OverlayText:
     process: str  # target process name, "Peeky" while there is none
     fps: str  # number only; the window draws the unit "FPS" next to it
     gpu_name: str
-    rows: tuple[OverlayRow, ...]
+    rows: tuple[OverlayRow, ...]  # sensor rows under the GPU name
+    frame_rows: tuple[OverlayRow, ...] = ()  # lows, stutters, limit, latency (M3.5)
 
 
 def is_stale(snapshot: SensorSnapshot, now: float, stale_after_s: float = STALE_AFTER_S) -> bool:
@@ -97,17 +149,20 @@ def overlay_text(
     now: float | None = None,
     process: str | None = None,
     fps: float | None = None,
+    frames: FrameStats | None = None,
 ) -> OverlayText:
-    """Turn sensor values, target process and FPS into the tile's text.
+    """Turn sensor values, target process, FPS and frame values into the tile's text.
 
     With ``now`` given, a stale snapshot is shown as all "—" rather than as old values.
-    ``fps`` is already ``None`` when no frames arrived (see ``metrics.live_fps``).
+    ``fps`` is already ``None`` when no frames arrived (see ``metrics.live_fps``); then
+    the frame rows show "—" or are hidden as well (see ``frame_rows``).
     """
     s = SensorSnapshot() if now is not None and is_stale(snapshot, now) else snapshot
     return OverlayText(
         process=process or "Peeky",
         fps=fmt_fps(fps),
         gpu_name=s.gpu_name or MISSING,
+        frame_rows=frame_rows(frames, live=fps is not None),
         rows=(
             OverlayRow("CPU", _join(fmt_percent(s.cpu_load_percent), fmt_temp(s.cpu_temp_c))),
             OverlayRow(

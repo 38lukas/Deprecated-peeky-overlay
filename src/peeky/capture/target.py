@@ -131,8 +131,12 @@ class SwapChainPicker:
         self.current = None
 
     def add(self, swap_chain: str, timestamp_s: float) -> bool:
-        """Count one frame. Returns ``True`` if the chosen swap chain switched."""
-        if timestamp_s < self._newest - self.RESET_JUMP_S:
+        """Count one frame. Returns ``True`` if the router must clear the ring: the chosen
+        swap chain switched, or PresentMon's clock jumped back (restart), even when the
+        swap chain stays the same, so frames of the old and the new run never mix.
+        """
+        restarted = timestamp_s < self._newest - self.RESET_JUMP_S
+        if restarted:
             self.reset()
         self._newest = max(self._newest, timestamp_s)
         self._times.setdefault(swap_chain, deque()).append(timestamp_s)
@@ -140,7 +144,7 @@ class SwapChainPicker:
 
         if self.current is None:
             self.current = swap_chain
-            return False
+            return restarted
         if self.current not in self._times:
             # The old swap chain went silent (e.g. recreated after a loading screen):
             # a switch, so the router clears the ring and frames never mix.

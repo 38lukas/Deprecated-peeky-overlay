@@ -1,6 +1,7 @@
 import pytest
 
-from peeky.metrics import fps_last_second, live_fps
+from peeky.metrics import fps_last_second, is_gap_frame, live_fps
+from peeky.metrics.fps import GAP_FRAME_MS, NO_FRAMES_AFTER_S
 
 
 def test_sixty_frames_of_16_667_ms_is_60_fps() -> None:
@@ -63,3 +64,12 @@ def test_live_fps_needs_a_recent_frame() -> None:
 
 def test_live_fps_without_frames_is_none_never_zero() -> None:
     assert live_fps([], last_frame_at=1.0, now=1.0) is None
+
+
+def test_gap_frame_threshold_matches_no_frames_rule() -> None:
+    assert GAP_FRAME_MS == NO_FRAMES_AFTER_S * 1000.0
+    assert is_gap_frame(30_000.0)  # first frame after a 30-s pause
+    assert is_gap_frame(1000.1)
+    assert not is_gap_frame(1000.0)
+    assert not is_gap_frame(16.7)
+    assert not is_gap_frame(250.0)  # a very slow frame, but still a frame
