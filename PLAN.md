@@ -41,7 +41,7 @@ PresentMon und die Sensoren laufen neben der Oberfläche. Der Qt-Thread rechnet 
 | M0 | Fundament | Leeres, schwebendes, klick-durchlässiges Fenster | ✅ erledigt |
 | M1 | Sensoren | Echte CPU-, GPU- und RAM-Werte im Overlay | ✅ erledigt |
 | M2 | FPS live | FPS und Spielname eines laufenden Spiels | ✅ erledigt (2026-11-26) |
-| M3 | Frametimes | Graph, 1%- und 0,1%-Low, CPU-/GPU-Limit | 1–2 Abende |
+| M3 | Frametimes | Graph, 1%- und 0,1%-Low, CPU-/GPU-Limit | umgesetzt, Prüfung im Spiel offen |
 | M4 | Bedienung | Tastenkürzel, Einstellungen, Tray-Symbol, Layouts | 2 Abende |
 | M5 | Sessions & Benchmark | Aufnahmen, Auswertung, 60-s-Benchmark, CSV-Export | 2 Abende |
 | M6 | Release v0.1 | `Peeky.exe` und fertige README | 1 Abend |
@@ -71,9 +71,9 @@ Jedes Modul ist ein **Ordner** unter `src/peeky/`, auch solange es noch leer ist
 ```
 src/peeky/
   app/          main.py · logs.py · paths.py
-  metrics/      snapshot.py · frames.py · ring.py · fps.py · (M3) lows.py, stutter.py, bound.py · (M5) summary.py · (M8) vsync.py
+  metrics/      snapshot.py · frames.py · ring.py · fps.py · lows.py · stutter.py · bound.py · latency.py · (M5) summary.py · (M8) vsync.py
   sensors/      system.py · lhm.py · thread.py
-  overlay/      text.py · window.py · (M3) graph.py · (M4) layouts.py
+  overlay/      text.py · window.py · frame_state.py · graph.py · (M4) layouts.py
   capture/      parser.py · presentmon.py · target.py · router.py · session.py
   settings/     (M4) model.py, store.py · (M7) profiles.py
   hotkeys/      (M4)
@@ -92,7 +92,7 @@ Die Dateinamen in Klammern sind Vorschläge. Die Umsetzung darf sie anders schne
 | `app/` | `app/main.py` startet Log, Einstellungen, Qt, Threads, Tray und fährt alles beim Beenden geordnet herunter. `logs.py` richtet loguru ein. `paths.py` kennt `%APPDATA%\Peeky` und `vendor/` (auch in der Exe über `sys._MEIPASS`). Kein `__init__`-Weiterreichen, weil `app` alles andere importiert. |
 | `metrics/` | **Rein:** Datenobjekte und Rechnungen: FPS, Lows, Stotterer, Limit-Erkennung, Zusammenfassung, Empfehlungen. Kein Qt, kein PresentMon, kein pythonnet, keine Windows-Aufrufe. |
 | `sensors/` | `system.py` (psutil, Vordergrundprozess), `lhm.py` (LibreHardwareMonitor, Sensorauswahl), `thread.py` (Sensorthread, einziger Ort mit .NET-Zugriff). |
-| `overlay/` | `text.py` (**rein:** Werte als Text, „—“, Einheiten, Dezimalkomma), `window.py` (Qt-Fenster, 20-Hz-Timer, Zeichnen). |
+| `overlay/` | `text.py` (**rein:** Werte als Text, „—“, Einheiten, Dezimalkomma), `frame_state.py` (ohne Qt: Ring lesen, Lows-Zwischenspeicher, Stotterer, Graph-Daten), `graph.py` (Graph-Geometrie rein, plus Zeichnen), `window.py` (Qt-Fenster, 20-Hz-Timer, Zeichnen). |
 | `capture/` | PresentMon starten, CSV lesen, Zielprozess wählen (M2) |
 | `settings/` | pydantic-Einstellungen und Spielprofile (M4, M7) |
 | `hotkeys/` | Globale Tastenkürzel über `RegisterHotKey` (M4) |
@@ -278,11 +278,25 @@ Gilt für jede Aufgabe:
 
 **Ziel:** Das Overlay zeigt nicht nur, *wie viele* Bilder, sondern *wie gleichmäßig* und *woran es hängt*.
 
-- [ ] M3.1 `metrics/`: `low_fps(frametimes, fraction)` – bei mindestens 100 Frametimes die langsamsten `ceil(n × fraction)` (mindestens 1), deren mittlere Frametime, umgerechnet `1000 / Mittelwert`. 1%-Low mit `fraction=0.01` über die letzten 1000 Bilder, 0,1%-Low mit `fraction=0.001` über die letzten 10 000 Bilder (mindestens 1000 Bilder, sonst „—“).
-- [ ] M3.2 `metrics/`: `stutter_count(frametimes)` – ein Bild gilt als Stotterer, wenn es länger als 2 × Median der letzten 120 Bilder **und** länger als 25 ms dauert. Anzeige: Stotterer der letzten Minute.
-- [ ] M3.3 `metrics/`: `bound_state(frametimes, gpu_busy)` – Median von GPU-Busy ÷ Frametime der letzten Sekunde: ≥ 0,90 → „GPU-Limit“, ≤ 0,75 → „CPU-Limit“, dazwischen „ausgeglichen“. Fehlt GPU-Busy: `None`, Anzeige ausgeblendet.
-- [ ] M3.4 Graph in derselben `paintEvent`: letzte 240 Frametimes, Y = Frametime in ms, skaliert auf das Fenstermaximum. Feine Linie bei 1000/Hz des Monitors (vorerst fest 16,67 ms, ab M8 echte Hz). Farbe: ruhig unter der Linie, gelblich bis 33,3 ms, darüber rot. Stotterer als kleine Markierung. `update()` nur vom 20-Hz-Timer.
-- [ ] M3.5 Overlay-Zeilen: FPS, 1%-Low, 0,1%-Low, Stotterer/min, Limit-Zustand, optional PC-Latenz (wenn Spalte vorhanden).
+- [x] M3.1 `metrics/`: `low_fps(frametimes, fraction)` – bei mindestens 100 Frametimes die langsamsten `ceil(n × fraction)` (mindestens 1), deren mittlere Frametime, umgerechnet `1000 / Mittelwert`. 1%-Low mit `fraction=0.01` über die letzten 1000 Bilder, 0,1%-Low mit `fraction=0.001` über die letzten 10 000 Bilder (mindestens 1000 Bilder, sonst „—“).
+  - Umgesetzt in `metrics/lows.py`: `low_fps`, `one_percent_low`, `point_one_percent_low` (über `heapq.nlargest`, `ceil` mit Toleranz 1e-9, damit 100 × 0,01 genau 1 ergibt). Tests in `tests/metrics/test_lows.py`.
+  - **Abweichung:** Die angezeigten Lows werden mit `cap_to_fps` auf die aktuelle FPS begrenzt. Unter ~10 FPS hat die letzte Sekunde weniger Bilder als die 10 langsamsten, dann läge die 1%-Low rechnerisch über der FPS. Die 1%-Low wird jeden Tick gerechnet, die 0,1%-Low (10 000 Werte) nur alle 0,5 s.
+  - **Abweichung im Testfall:** „≈ 91,7 FPS“ ist der Durchschnitt über alle 100 Bilder. `fps_last_second` mit 1-s-Fenster liefert 91,0 (es zählt nur 100 ms + 90 × 10 ms), der Test nutzt deshalb `window_ms=2000`.
+- [x] M3.2 `metrics/`: `stutter_count(frametimes)` – ein Bild gilt als Stotterer, wenn es länger als 2 × Median der letzten 120 Bilder **und** länger als 25 ms dauert. Anzeige: Stotterer der letzten Minute.
+  - Umgesetzt in `metrics/stutter.py`: `stutter_flags`, `stutter_count` und `StutterTracker`. Median über die **vorangehenden** ≤ 120 Bilder (gleitend über `bisect`), ein Urteil erst ab 10 gültigen Vorgängern.
+  - **Abweichung:** Der Ring (10 000 Bilder) deckt bei 240 FPS nur ≈ 41 s ab. „Stotterer/min“ zählt deshalb der inkrementelle `StutterTracker` nach PresentMon-Zeitstempeln. Er setzt sich bei Zeitrücksprung, Zielwechsel und Ring-Leerung zurück.
+- [x] M3.3 `metrics/`: `bound_state(frametimes, gpu_busy)` – Median von GPU-Busy ÷ Frametime der letzten Sekunde: ≥ 0,90 → „GPU-Limit“, ≤ 0,75 → „CPU-Limit“, dazwischen „ausgeglichen“. Fehlt GPU-Busy: `None`, Anzeige ausgeblendet.
+  - Umgesetzt in `metrics/bound.py`: `BoundState` (GPU/CPU/BALANCED) und `bound_state`. Grenzen inklusive. GPU-Busy ≤ 0 gilt als fehlend, damit es kein CPU-Limit vortäuscht.
+- [x] M3.4 Graph in derselben `paintEvent`: letzte 240 Frametimes, Y = Frametime in ms, skaliert auf das Fenstermaximum. Feine Linie bei 1000/Hz des Monitors (vorerst fest 16,67 ms, ab M8 echte Hz). Farbe: ruhig unter der Linie, gelblich bis 33,3 ms, darüber rot. Stotterer als kleine Markierung. `update()` nur vom 20-Hz-Timer.
+  - Umgesetzt in `overlay/graph.py`: reine `graph_geometry()` plus `draw_frame_graph()`. 52 px hoch, zwischen FPS und Zeilen, das neueste Bild rechts. Die Skala reicht mindestens bis 1,25 × Referenzlinie, damit die Linie sichtbar bleibt. Die Referenzlinie ist gestrichelt (`REFERENCE_MS`). Stotterer sind kurze rote Striche oben. Neu gezeichnet wird nur bei neuem Text oder neuem Bild.
+- [x] M3.5 Overlay-Zeilen: FPS, 1%-Low, 0,1%-Low, Stotterer/min, Limit-Zustand, optional PC-Latenz (wenn Spalte vorhanden).
+  - Umgesetzt in `overlay/text.py` (`FrameStats`, `frame_rows`) und `overlay/frame_state.py` (`FrameState`, ohne Qt, liest den Ring einmal pro Tick). Reihenfolge: Prozess, FPS, Graph, 1%-Low, 0,1%-Low, Stotterer („N/min“), Limit, PC-Latenz, GPU-Name, Sensoren. Kommen keine Bilder: Lows/Stotterer „—“, Limit und PC-Latenz ausgeblendet, Graph leer.
+  - PC-Latenz ist der Median der letzten Sekunde (`metrics/latency.py`, `pc_latency_ms`).
+
+**Nach Review (M3):**
+- **Pausen-Bilder:** Das erste Bild nach einer Pause trägt die ganze Pause als Frametime (z. B. 30 000 ms) und verdarb Lows, Stotterer und Graph für Minuten. Bilder über 1000 ms (`is_gap_frame`, dieselbe Schwelle wie „keine Bilder“) kommen nicht mehr in den Ring. `last_frame_at` und der Swapchain-Zähler sehen sie weiter. Folge: Echte Hänger über 1 s fehlen in Lows und Stotterern.
+- **Ring-Generation:** `CaptureStatus.generation` zählt jedes Leeren des Rings (Ziel, Swapchain, gleicher Name mit neuer PID). Das Overlay setzt Stotterer und Lows darauf zurück, nicht nur beim Namenswechsel.
+- **PresentMon-Neustart (Altlast M2):** `SwapChainPicker.add` meldet nach einem Zeitrücksprung > 5 s jetzt `True`, der Router leert den Ring. Vorher mischten sich alte und neue Sitzung.
 
 **Tests** (`tests/metrics/`):
 - 99 × 10 ms + 1 × 100 ms: Durchschnitt ≈ 91,7 FPS, 1%-Low genau 10 FPS.
