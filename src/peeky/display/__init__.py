@@ -1,4 +1,4 @@
-"""Monitor, refresh rate, HDR, forcing borderless windows (M8).
+"""Monitor, refresh rate, forcing borderless windows (M8).
 
 Empty until its milestone starts.
 """

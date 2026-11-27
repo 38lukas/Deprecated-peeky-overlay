@@ -1,6 +1,6 @@
 # Peeky – Hinweise für Claude
 
-Peeky ist ein FPS- und Hardware-Overlay für Windows-Spiele (Python 3.13, PySide6, PresentMon, LibreHardwareMonitor) mit optionalem Akkumulations-Motion-Blur über ReShade. **Der vollständige Plan steht in `PLAN.md`.** Lies ihn, bevor du an einer Aufgabe arbeitest. Aufgaben haben IDs wie `M2.3`.
+Peeky ist ein FPS- und Hardware-Overlay für Windows-Spiele (Python 3.13, PySide6, PresentMon, LibreHardwareMonitor). **Der vollständige Plan steht in `PLAN.md`.** Lies ihn, bevor du an einer Aufgabe arbeitest. Aufgaben haben IDs wie `M2.3`.
 
 ## Feste Regeln
 
@@ -9,7 +9,7 @@ Peeky ist ein FPS- und Hardware-Overlay für Windows-Spiele (Python 3.13, PySide
 - Nur der Sensorthread fasst .NET-Objekte (LibreHardwareMonitor) an.
 - Kein Qt-Signal pro Bild. Die Oberfläche liest Daten im 20-Hz-Timer.
 - Fehlende Messwerte sind `None` und werden als „—“ gezeigt, nie als erfundene 0.
-- Peeky injiziert nie selbst Code in Spiele und drückt keine Tasten für Spiele. Alles im Spiel läuft über ReShade und das PeekyBridge-Add-on, nur für Singleplayer.
+- Peeky greift nie in Spiele ein: keine Code-Injektion, kein ReShade, keine Shader, kein FPS-Limiter, keine Tastendrücke für Spiele. Peeky liest nur.
 - Keine Tastatur-Hooks, nur `RegisterHotKey`.
 - Kein Netzwerkzugriff aus der App.
 - Ein Ordner pro Modul unter `src/peeky/`, Tests spiegelbildlich unter `tests/`. Details in `PLAN.md` unter „Ordnerstruktur“.
@@ -32,7 +32,7 @@ Du bist der **Koordinator**. Du kennst den Plan und verteilst die Arbeit:
 3. Danach prüft der Subagent **peeky-reviewer** den Stand gegen den Plan (nur lesen, Tests laufen lassen).
 4. Behebe oder delegiere, was der Reviewer findet.
 5. Hake in `PLAN.md` die erledigten Aufgaben ab (`[x]`). Nur abhaken, was umgesetzt und getestet ist.
-6. Nenne dem Nutzer am Ende die Punkte unter „Fertig, wenn“, die nur er prüfen kann (Administrator, echtes Spiel, ReShade). Erst nach seiner Bestätigung gilt der Meilenstein als fertig.
+6. Nenne dem Nutzer am Ende die Punkte unter „Fertig, wenn“, die nur er prüfen kann (Administrator, echtes Spiel). Erst nach seiner Bestätigung gilt der Meilenstein als fertig.
 
 Kleine Aufgaben (eine ID, eine Datei) darfst du selbst umsetzen, ohne Subagenten.
 

@@ -9,10 +9,7 @@ Die App heißt **Peeky**. Sichtbarer Name, Fenstertitel, Platzhaltertext und die
 
 Oberfläche, Texte und README sind Deutsch. Code, Typen und Dateinamen bleiben Englisch.
 
-Peeky besteht aus zwei Teilen:
-
-1. **Das Overlay (Python):** eine einzelne erhöhte `Peeky.exe`. PresentMon misst die Bilder im Hintergrund, Peeky liest nur dessen Textausgabe. Peeky selbst injiziert nichts in Spiele.
-2. **Peeky Blur (optional, nur Singleplayer):** Akkumulations-Motion-Blur als ReShade-Shader (`reshade/PeekyBlur.fx`). Peeky schaltet ihn über ein kleines ReShade-Add-on (`PeekyBridge`, C++) per Knopf ein, stellt die Bildanzahl automatisch ein und begrenzt die FPS passend zur Bildwiederholrate.
+Peeky ist eine einzelne erhöhte `Peeky.exe` (Python). PresentMon misst die Bilder im Hintergrund, Peeky liest nur dessen Textausgabe. Peeky injiziert nichts in Spiele und verändert nichts im Spiel.
 
 ```mermaid
 flowchart LR
@@ -25,9 +22,6 @@ flowchart LR
   overlay[OverlayWindow]
   rec[Aufnahme]
   db["settings.json und SQLite"]
-  bridge[bridge.py]
-  addon["PeekyBridge-Add-on im Spiel"]
-  blur[PeekyBlur.fx]
   presentmon -->|"CSV auf stdout"| reader
   reader --> store
   sensors --> store
@@ -36,8 +30,6 @@ flowchart LR
   calc --> overlay
   reader -->|"Queue"| rec
   rec --> db
-  bridge -->|"Named Pipe"| addon
-  addon --> blur
 ```
 
 PresentMon und die Sensoren laufen neben der Oberfläche. Der Qt-Thread rechnet und zeichnet zwanzigmal pro Sekunde. Pro Bild gibt es kein Signal an Qt, sonst würde eine hohe Bildrate die Oberfläche fluten.
@@ -54,13 +46,10 @@ PresentMon und die Sensoren laufen neben der Oberfläche. Der Qt-Thread rechnet 
 | M5 | Sessions & Benchmark | Aufnahmen, Auswertung, 60-s-Benchmark, CSV-Export | 2 Abende |
 | M6 | Release v0.1 | `Peeky.exe` und fertige README | 1 Abend |
 | M7 | Gaming-Extras | Psst-Hinweise, Throttling, Profile, Meme-Modus, Autostart | 2–3 Abende |
-| M8 | Blur-Ready-Check | Randlos erzwingen, VSync/HDR/FPS-Reserve prüfen | 2 Abende |
-| M9 | PeekyBlur-Shader | Blur im Spiel, per ReShade-Menü geschaltet | 1 Abend |
-| M10 | PeekyBridge | Knopf „Motion Blur an“ in Peeky, Auto-Bildanzahl, FPS-Limiter | 1 Wochenende |
-| M11 | Ein-Klick-Einrichtung | Peeky installiert ReShade + Shader + Add-on ins Spiel | optional, 2 Abende |
+| M8 | Anzeige-Check | Echte Hz, Randlos erzwingen, VSync- und Vollbild-Hinweis | 1–2 Abende |
 | — | Später | Peeky Scale (eigenes Projekt) | — |
 
-Reihenfolge: M1 → M6 der Reihe nach. M7 und M8 sind danach unabhängig voneinander. M9 kann jederzeit (auch sofort) getestet werden, M10 braucht M2, M8 und M9.
+Reihenfolge: M1 → M6 der Reihe nach. M7 und M8 sind danach unabhängig voneinander.
 
 ## Festgelegte Rahmen
 
@@ -71,8 +60,8 @@ Reihenfolge: M1 → M6 der Reihe nach. M7 und M8 sind danach unabhängig voneina
 * **pythonnet** lädt die DLL bevorzugt über die **.NET-Framework-Laufzeit**, die in Windows 10/11 bereits eingebaut ist (pythonnet-Standard unter Windows). Dafür wird `runtimes/win-x64/lib/net472/` aus dem NuGet-Paket verwendet, plus alle Abhängigkeits-DLLs (siehe M0.13). Dann braucht der Nutzer **keine** zusätzliche .NET-Installation. Ob das ohne Binding-Redirects lädt, klärt M0.13 per Test; sonst gilt der Rückfallweg dort. *(Korrektur gegenüber dem alten Plan.)*
 * **Administratorrechte:** PresentMon (ETW) und LibreHardwareMonitor brauchen sie. Während der Entwicklung die Konsole einmal als Administrator öffnen. Die gepackte Exe fordert die Rechte über `--uac-admin` selbst an. `--restart_as_admin` von PresentMon nutzen wir nicht: dabei startet PresentMon neu und die stdout-Pipe reißt ab.
 * **Pakete:** PySide6, pythonnet, psutil, pywin32, pydantic, loguru. Dev: pytest, ruff, pyinstaller.
-* **Peeky injiziert nie selbst in Spiele.** Alles, was im Spiel passiert (Blur, FPS-Limiter), läuft über ReShade und das PeekyBridge-Add-on, nur für Singleplayer-Spiele ohne Anti-Cheat.
-* **Lizenzen:** Eigenes Lizenzfile legen wir vorerst nicht an. In der README stehen MIT (PresentMon), MPL-2.0 (LibreHardwareMonitor), BSD-3 (ReShade, sobald M11 es mitliefert).
+* **Peeky greift nie in Spiele ein:** keine Injektion, kein Shader, kein FPS-Limiter, keine Tastendrücke für das Spiel. Peeky liest nur (PresentMon, Sensoren, Fensterinfos).
+* **Lizenzen:** Eigenes Lizenzfile legen wir vorerst nicht an. In der README stehen MIT (PresentMon) und MPL-2.0 (LibreHardwareMonitor).
 * **Git:** Commits, Push und das Anlegen eines GitHub-Repositorys nur auf ausdrückliche Bitte.
 
 ## Ordnerstruktur
@@ -82,18 +71,17 @@ Jedes Modul ist ein **Ordner** unter `src/peeky/`, auch solange es noch leer ist
 ```
 src/peeky/
   app/          main.py · logs.py · paths.py
-  metrics/      snapshot.py · frames.py · ring.py · fps.py · (M3) lows.py, stutter.py, bound.py · (M5) summary.py · (M8) blur.py
+  metrics/      snapshot.py · frames.py · ring.py · fps.py · (M3) lows.py, stutter.py, bound.py · (M5) summary.py · (M8) vsync.py
   sensors/      system.py · lhm.py · thread.py
   overlay/      text.py · window.py · (M3) graph.py · (M4) layouts.py
   capture/      parser.py · presentmon.py · target.py · router.py · session.py
   settings/     (M4) model.py, store.py · (M7) profiles.py
   hotkeys/      (M4)
   tray/         (M4)
-  dialogs/      (M4) settings.py · (M5) sessions.py · (M8) blur_check.py
+  dialogs/      (M4) settings.py · (M5) sessions.py · (M8) display_check.py
   recording/    (M5) database.py, writer.py, benchmark.py, export.py
   notify/       (M7)
   display/      (M8)
-  bridge/       (M10) protocol.py, client.py
 tests/          dieselben Ordner, je test_<datei>.py
 ```
 
@@ -109,13 +97,10 @@ Die Dateinamen in Klammern sind Vorschläge. Die Umsetzung darf sie anders schne
 | `settings/` | pydantic-Einstellungen und Spielprofile (M4, M7) |
 | `hotkeys/` | Globale Tastenkürzel über `RegisterHotKey` (M4) |
 | `tray/` | Tray-Symbol und Menü (M4) |
-| `dialogs/` | Einstellungen, Sessions, Blur-Check (M4, M5, M8) |
+| `dialogs/` | Einstellungen, Sessions, Anzeige-Check (M4, M5, M8) |
 | `recording/` | SQLite-Aufnahme, Benchmark, CSV-Export (M5) |
 | `notify/` | Psst-Hinweise und Meme-Modus (M7) |
-| `display/` | Monitor, Hz, HDR, Fenster randlos (M8) |
-| `bridge/` | Named-Pipe-Client zum PeekyBridge-Add-on (M10) |
-| `reshade/PeekyBlur.fx` | Akkumulations-Blur-Shader (liegt bereits vor) |
-| `addon/` | C++-Quellcode des PeekyBridge-Add-ons (ab M10) |
+| `display/` | Monitor, Hz, Fenster randlos (M8) |
 
 In den Aufgaben unten bezeichnet `capture/`, `settings/` usw. den Ordner. In welche Datei darin etwas gehört, entscheidet die Umsetzung nach diesen Regeln.
 
@@ -322,8 +307,7 @@ Gilt für jede Aufgabe:
   - Strg+Umschalt+**F11**: Aufnahme start/stopp (Aufnahme selbst in M5)
   - Strg+Umschalt+**F8**: Einstellungen. *(Korrektur: nicht F12 – F12 ist unter Windows für den Debugger reserviert.)*
   - Strg+Umschalt+**F7**: Benchmark (ab M5)
-  - Strg+Umschalt+**B**: Motion Blur an/aus (ab M10)
-- [ ] M4.3 `tray/`: `QSystemTrayIcon` mit einem per `QPainter` gezeichneten Symbol (zwei Augen, die über eine Kante schauen). Menü: Overlay ein/aus, Einstellungen, Sessions, Blur-Check (ab M8), Beenden. *(Neu: ohne Taskleisteneintrag ist das der einzige normale Weg zum Beenden.)*
+- [ ] M4.3 `tray/`: `QSystemTrayIcon` mit einem per `QPainter` gezeichneten Symbol (zwei Augen, die über eine Kante schauen). Menü: Overlay ein/aus, Einstellungen, Sessions, Anzeige-Check (ab M8), Beenden. *(Neu: ohne Taskleisteneintrag ist das der einzige normale Weg zum Beenden.)*
 - [ ] M4.4 Layouts: „Nur FPS“, „Kompakt“ (FPS, 1%-Low, GPU-Temp), „Standard“ (alles), „Benchmark“ (große Zahlen). Position als Ecke (4 Ecken) + Abstand; Ziehen setzt eine freie Position.
 - [ ] M4.5 Overlay erscheint auf dem Monitor des Zielspiels (`MonitorFromWindow`), Qt-DPI pro Monitor beachten.
 - [ ] M4.6 Einstellungsdialog (normales Qt-Fenster): Häkchen je Kennzahl, Layout, Ecke, Deckkraft, Skalierung, Prozessname-Feld, Liste der Tastenkürzel als Hinweis. Öffnet sich beim ersten Start einmal.
@@ -372,9 +356,9 @@ Gilt für jede Aufgabe:
   - 1%-Low fällt unter 50 % der Ø-FPS der letzten Minute
   - GPU ≥ 83 °C oder CPU ≥ 90 °C (Schwellen einstellbar)
   - Throttling-Verdacht: GPU-Last > 90 %, Temperatur ≥ Schwelle, Takt < 90 % des Session-Maximums
-  - VSync erkannt (Sync-Intervall > 0), PresentMon verloren, Overlay vermutlich unsichtbar (siehe M8.6)
+  - VSync erkannt (Sync-Intervall > 0), PresentMon verloren, Overlay vermutlich unsichtbar (siehe M8.4)
 - [ ] M7.2 Meme-Modus (Vorgabe aus): Hinweise in Slang, z. B. „fps fell off 💀“, „GPU is cooking fr“, „1% lows are mid“, „peeky saw that frame drop 👀“. Texte in einer Liste in `notify/`, zufällig gewählt.
-- [ ] M7.3 Spielprofile in `settings/`: pro Prozessname Layout, Ecke, Hinweise, später Blur an/aus, Bildanzahl, FPS-Limit, Randlos automatisch. Profil wird beim Prozesswechsel aktiv; „Profil für dieses Spiel speichern“ im Tray-Menü.
+- [ ] M7.3 Spielprofile in `settings/`: pro Prozessname Layout, Ecke, Hinweise, später Randlos automatisch (M8). Profil wird beim Prozesswechsel aktiv; „Profil für dieses Spiel speichern“ im Tray-Menü.
 - [ ] M7.4 Spielzeit-Erinnerung (Vorgabe aus): nach einstellbarer Zeit (z. B. 2 h) ein Hinweis „touch grass?“ bzw. sachlich „Du spielst seit 2 Stunden“.
 - [ ] M7.5 Autostart (Vorgabe aus): Schalter in den Einstellungen legt eine Aufgabenplanung an (`schtasks /Create /TN Peeky /SC ONLOGON /RL HIGHEST /TR "<Pfad>\Peeky.exe"`), damit beim Anmelden keine UAC-Abfrage kommt; Ausschalten löscht sie.
 
@@ -384,82 +368,27 @@ Gilt für jede Aufgabe:
 
 ---
 
-## M8 – Blur-Ready-Check
+## M8 – Anzeige-Check
 
-**Ziel:** Ein Dialog, der zeigt, ob ein Spiel für Peeky Blur bereit ist, und fixt, was von außen fixbar ist.
+**Ziel:** Ein Dialog, der zeigt, ob das Overlay im Spiel sichtbar ist und die Messung stimmt, und von außen fixt, was fixbar ist.
 
 - [ ] M8.1 `display/`: Bildwiederholrate des Monitors, auf dem das Spiel läuft (`EnumDisplaySettings` mit `ENUM_CURRENT_SETTINGS`, `DisplayFrequency`). Ab jetzt nutzt der Graph diese Hz.
-- [ ] M8.2 Randlos erzwingen: beim Zielfenster `WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX` und die Rand-Ex-Stile entfernen, `SetWindowPos` auf das Monitor-Rechteck mit `SWP_FRAMECHANGED`. Originalstil und -rechteck merken, Knopf „Zurücksetzen“. Funktioniert nur, wenn das Spiel im Fenstermodus läuft – exklusives Vollbild lässt sich von außen nicht umstellen; dann Hinweis.
-- [ ] M8.3 VSync-Erkennung: Sync-Intervall-Spalte > 0 oder FPS dauerhaft ≈ Hz → „VSync ist an – im Spiel ausschalten“.
-- [ ] M8.4 HDR-Erkennung: Windows-HDR des Spielmonitors über `DisplayConfigGetDeviceInfo` (Advanced-Color-Info) per ctypes. Ist HDR an: Hinweis. Das HDR-Setting im Spiel kann Peeky nicht sehen → Checkliste.
-- [ ] M8.5 FPS-Reserve und Empfehlung (`metrics.recommend_blur(fps_p5, hz)`): `vielfaches = floor(p5_fps / hz)`; ≥ 2 → empfohlenes Limit `vielfaches × hz`, Bildanzahl `vielfaches` (max. 8); < 2 → „Blur lohnt sich hier nicht, zu wenig FPS“. `p5_fps` = 5.-Perzentil der FPS über 10 s.
-- [ ] M8.6 Vollbild-Hinweis: meldet PresentMon den Present-Modus „Hardware: Legacy Flip“ bzw. „Legacy Copy“, ist das Spiel wahrscheinlich exklusiv im Vollbild und das Overlay unsichtbar → Hinweis „auf Randloses Fenster stellen“. Heuristik, im Log vermerken.
-- [ ] M8.7 Dialog „Blur-Check“ (Tray-Menü), Beispiel:
+- [ ] M8.2 Randlos erzwingen, damit das Overlay sichtbar bleibt: beim Zielfenster `WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX` und die Rand-Ex-Stile entfernen, `SetWindowPos` auf das Monitor-Rechteck mit `SWP_FRAMECHANGED`. Originalstil und -rechteck merken, Knopf „Zurücksetzen“. Funktioniert nur, wenn das Spiel im Fenstermodus läuft – exklusives Vollbild lässt sich von außen nicht umstellen; dann Hinweis.
+- [ ] M8.3 VSync-Erkennung (`metrics/`, rein): Sync-Intervall-Spalte > 0 oder FPS dauerhaft ≈ Hz → Hinweis „VSync ist an – FPS sind auf die Hz begrenzt“.
+- [ ] M8.4 Vollbild-Hinweis: meldet PresentMon den Present-Modus „Hardware: Legacy Flip“ bzw. „Legacy Copy“, ist das Spiel wahrscheinlich exklusiv im Vollbild und das Overlay unsichtbar → Hinweis „auf Randloses Fenster stellen“. Heuristik, im Log vermerken.
+- [ ] M8.5 Dialog „Anzeige-Check“ (Tray-Menü), Beispiel:
   ```
-  Motion Blur bereit?
+  Anzeige-Check
+   ✅ Monitor: 144 Hz
    ✅ Randloses Fenster                [Randlos erzwingen]
-   ✅ FPS-Reserve: 5. Perzentil 251 FPS → Limit 240, 4 Bilder
-   ⚠️ VSync ist an                     Im Spiel ausschalten
-   ✅ Windows-HDR aus
-   ☐  Spiel-eigene Bewegungsunschärfe aus (bitte selbst prüfen)
-   [ Alles Fixbare fixen ]   [ Motion Blur an ] (ab M10)
+   ⚠️ VSync ist an                     FPS auf 144 begrenzt
+   ✅ Kein exklusives Vollbild
+   [ Alles Fixbare fixen ]
   ```
 
-**Tests:** `recommend_blur` (60 Hz: 251 FPS → 240/4; 130 FPS → 120/2; 100 FPS → lohnt nicht; 144 Hz: 600 → 576/4), VSync-Erkennung aus Beispielzeilen, Stilberechnung für Randlos als reine Funktion (Bitmasken).
+**Tests:** VSync-Erkennung aus Beispielzeilen, Vollbild-Heuristik aus Present-Modi, Stilberechnung für Randlos als reine Funktion (Bitmasken).
 
 **Fertig, wenn:** Ein Spiel im Fenstermodus wird per Knopf randlos und lässt sich zurücksetzen; der Dialog zeigt für ein echtes Spiel plausible Werte.
-
----
-
-## M9 – PeekyBlur-Shader (ReShade, manuell)
-
-**Ziel:** Akkumulations-Blur läuft in einem echten Singleplayer-Spiel, noch ohne Peeky-Knopf.
-
-Wirkprinzip: Das Spiel rendert schneller als der Monitor (z. B. 240 FPS auf 60 Hz). Der Shader hält die letzten Bilder in einem Ringpuffer (max. 8) und zeigt den Mittelwert der letzten N – wie ein Kameraverschluss, der eine Bildwiederholung lang offen ist. Kein Geisterschweif, weil nichts in die nächste Bildwiederholung übernommen wird. Gemischt wird in linearem Licht.
-
-Entscheidung: **Nur Akkumulation.** Bewegungsvektoren (Accum + MV) wurden im Prototyp verglichen und bringen bei 3–4 Bildern pro Refresh kaum sichtbaren Gewinn, würden im echten Spiel aber geschätzte Vektoren mit Kantenfehlern brauchen.
-
-- [ ] M9.1 `reshade/PeekyBlur.fx` ins Repository (liegt bei). Regler: `Frames` (1–8), `NewestBias` (0–1), `LinearLight` (an). Technik `PeekyBlur`.
-- [ ] M9.2 `reshade/README.md`: Einrichtung von Hand: ReShade von reshade.me installieren, Spiel-Exe und Grafik-API wählen, Paket „Standard effects“ anhaken (enthält `ReShade.fxh`), `PeekyBlur.fx` nach `<Spiel>\reshade-shaders\Shaders\` kopieren, im Spiel VSync aus, FPS auf ein Vielfaches der Hz begrenzen, Spiel-eigene Bewegungsunschärfe aus, HDR aus, Pos1 drücken, Peeky Blur aktivieren und ans Ende der Liste ziehen, `Frames` = FPS ÷ Hz. Hinweis: nur Singleplayer, Spiele mit Anti-Cheat blockieren ReShade.
-- [ ] M9.3 Kompiliert ReShade den Shader nicht: Fehlermeldung aus dem ReShade-Fenster an Claude geben und korrigieren.
-
-**Fertig, wenn:** Shader kompiliert ohne Fehler; bei 240 FPS auf 60 Hz mit `Frames = 4` sieht eine schnelle Drehung weich verwischt aus, ohne Nachzieh-Schweif nach dem Stoppen; `Frames = 1` sieht aus wie ohne Shader. Peekys Overlay zeigt dabei die echte Spiel-FPS.
-
----
-
-## M10 – PeekyBridge: Motion Blur per Knopf
-
-**Ziel:** In Peeky „Motion Blur an“ klicken (oder Strg+Umschalt+B), und Peeky stellt alles passend ein.
-
-Voraussetzung: ReShade-Build **mit Add-on-Unterstützung** (für Singleplayer gedacht), Visual Studio mit C++-Workload, ReShade-Add-on-Header (`include/` aus dem ReShade-Repository, passend zur installierten ReShade-Version).
-
-- [ ] M10.1 `addon/` C++20-Projekt (CMake oder .vcxproj), Ausgabe `PeekyBridge.addon64` (optional `.addon32` für 32-Bit-Spiele). `reshade::register_addon`, Events `init_effect_runtime` / `destroy_effect_runtime` merken die Laufzeit.
-- [ ] M10.2 Named Pipe `\\.\pipe\peeky-bridge-<PID des Spiels>`, eigener Thread, zeilenbasiertes Protokoll:
-  - `blur on` / `blur off`
-  - `frames <1-8>`
-  - `cap <fps>` / `cap off`
-  - `status` → `ok blur=1 frames=4 cap=240`
-  - Antwort immer `ok …` oder `err <Grund>`
-- [ ] M10.3 Befehle landen in einer Warteschlange und werden im `reshade_present`-Callback angewendet (nie direkt aus dem Pipe-Thread): `find_technique("PeekyBlur.fx", "PeekyBlur")` + `set_technique_state`, `find_uniform_variable("PeekyBlur.fx", "Frames")` + `set_uniform_value_int`.
-- [ ] M10.4 FPS-Limiter im Add-on: im Present-Event bis zur Zielzeit warten (hochauflösender Waitable Timer, letzte ~0,5 ms aktiv warten), Zielabstand `1000 / cap` ms. Fehlende Shader-Datei oder Technik: `err no_peekyblur`.
-- [ ] M10.5 `bridge/`: Pipe-Client (pywin32), Verbindung zur PID des Zielprozesses, Zeitlimit 500 ms, nicht verbunden = „ReShade/PeekyBridge nicht gefunden“. Protokoll-Parser als reine Funktionen.
-- [ ] M10.6 Peeky-Logik: „Motion Blur an“ → Empfehlung aus M8.5 holen → `cap <empfohlen>`, `frames <n>`, `blur on`. Overlay-Zeile „Blur: an, 4×“ aus `status`. Fällt die 5.-Perzentil-FPS 10 s lang unter das Limit: Bildanzahl automatisch senken und Psst-Hinweis. Zustand im Spielprofil speichern.
-- [ ] M10.7 Knopf im Blur-Check-Dialog, Tray-Menü-Eintrag und Strg+Umschalt+B.
-
-**Tests:** `tests/bridge/`: Protokoll-Parser (`ok blur=1 frames=4 cap=240` → Objekt, `err …` → Fehler), Befehlsfolge bei „Blur an“ für gegebene Empfehlung, automatische Absenkung.
-
-**Fertig, wenn:** Im Spiel mit ReShade + Add-on schaltet der Knopf den Blur sichtbar ein und aus, das Overlay zeigt den echten Zustand, die FPS werden auf das empfohlene Vielfache begrenzt.
-
-*Rückfallebene, falls das Add-on nicht lädt:* in ReShade eine Umschalttaste für Peeky Blur belegen und von Hand drücken. Peeky drückt keine Tasten für das Spiel.
-
----
-
-## M11 – Ein-Klick-ReShade-Einrichtung (optional)
-
-- [ ] M11.1 Grafik-API des Spiels erkennen (geladene Module: `d3d9.dll`, `d3d11.dll`, `d3d12.dll`, `vulkan-1.dll`, `opengl32.dll`) und 32/64 Bit.
-- [ ] M11.2 ReShade-Dateien (mitgeliefert, BSD-3-Lizenztext beilegen) unter dem passenden DLL-Namen in den Spielordner kopieren, `PeekyBlur.fx`, `ReShade.fxh`, `PeekyBridge.addon64` dazu, `ReShade.ini` mit Effektpfad schreiben.
-- [ ] M11.3 Alles rückgängig machen per Knopf (nur Dateien entfernen, die Peeky selbst angelegt hat; Liste in `%APPDATA%\Peeky\installs.json`).
-- [ ] M11.4 Warnung vor dem Einrichten: „Nur für Singleplayer-Spiele ohne Anti-Cheat.“
 
 ---
 
@@ -470,9 +399,8 @@ Räumliches Upscaling wie FSR 1 über Fenster-Capture: C++ mit Direct3D 11, Wind
 ## Bewusst nicht
 
 * Frame-Generation (Forschungsniveau).
-* Bewegungsvektor-Blur bzw. Accum + MV (siehe Entscheidung in M9).
+* Motion Blur, ReShade-Shader, ReShade-Add-ons, FPS-Limiter im Spiel. *(Peeky Blur und PeekyBridge wurden am 2026-11-27 gestrichen.)*
 * Peeky injiziert selbst Code in Spiele.
-* Unterstützung für Multiplayer-Spiele mit Anti-Cheat beim Blur.
 * Netzwerkfunktionen (Update-Prüfung, Telemetrie).
 
 ---
@@ -486,7 +414,7 @@ Räumliches Upscaling wie FSR 1 über Fenster-Capture: C++ mit Direct3D 11, Wind
 5. **Zusätzliche Spalten** (Sync-Intervall, Present-Modus, GPU-Busy, PC-Latenz) gleich im Parser mitlesen, optional. → M2.3
 6. **Aufnahme-Queue** mit `put_nowait`, damit der Lesethread nie blockiert. → M5.2
 7. **0,1%-Low, Stotterer, CPU-/GPU-Limit** ergänzt. → M3
-8. **Exklusives Vollbild:** Overlay ist dort unsichtbar; Hinweis statt stiller Fehler. → M8.6, README
+8. **Exklusives Vollbild:** Overlay ist dort unsichtbar; Hinweis statt stiller Fehler. → M8.4, README
 9. **GitHub-Repository** nur auf ausdrückliche Bitte, wie Commits. → M6
 10. Die alten Phasen 2–7 sind jetzt M1–M6; die Aufgaben-IDs ersetzen die bisherigen Todo-Texte.
 11. **Ordnerstruktur (nach M1):** Jedes Modul ist ein Ordner, die Tests spiegeln den Quellbaum. Umgezogen sind:
@@ -496,3 +424,4 @@ Räumliches Upscaling wie FSR 1 über Fenster-Capture: C++ mit Direct3D 11, Wind
     * `formatting.py` → `overlay/text.py`.
     * `vendor_dir()` → von `sensors/lhm.py` nach `app/paths.py`, weil ab M2 auch PresentMon `vendor/` braucht.
     * Künftige Module sind schon als leere Ordner angelegt. → „Ordnerstruktur“
+12. **Peeky Blur gestrichen (2026-11-27):** Shader (`reshade/PeekyBlur.fx`), PeekyBridge-Add-on, `bridge/`, die alten Meilensteine M9–M11, Strg+Umschalt+B, HDR-Prüfung und `recommend_blur` entfallen. M8 heißt jetzt „Anzeige-Check“ und behält nur, was dem Overlay selbst dient (Hz, Randlos, VSync-, Vollbild-Hinweis).

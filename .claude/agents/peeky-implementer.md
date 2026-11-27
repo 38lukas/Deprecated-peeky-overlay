@@ -18,5 +18,5 @@ Antworte am Ende knapp:
 - umgesetzte Aufgaben-IDs
 - geänderte Dateien
 - Testergebnis (Zahl bestanden/fehlgeschlagen)
-- was nur der Nutzer prüfen kann (Administrator, echtes Spiel, ReShade)
+- was nur der Nutzer prüfen kann (Administrator, echtes Spiel)
 - Abweichungen vom Plan und offene Fragen
