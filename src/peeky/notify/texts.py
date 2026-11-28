@@ -8,8 +8,13 @@ from __future__ import annotations
 
 import random
 
+from peeky.metrics import EXCLUSIVE_FULLSCREEN_HINT, VSYNC_HINT
+
 LOW_PLAIN = "Die 1%-Low liegt unter der Hälfte der FPS."
 THROTTLE_PLAIN = "Der GPU-Takt fällt bei hoher Last und Temperatur."
+VSYNC_PLAIN = VSYNC_HINT
+FULLSCREEN_PLAIN = EXCLUSIVE_FULLSCREEN_HINT
+PRESENTMON_PLAIN = "PresentMon läuft nicht mehr – keine FPS"
 
 LOW_MEMES = (
     "fps fell off 💀",
@@ -25,12 +30,35 @@ PLAYTIME_MEMES = (
     "touch grass?",
     "the outside still exists",
 )
+VSYNC_MEMES = (
+    "vsync said no 🧢",
+    "fps locked to your monitor lol",
+)
+FULLSCREEN_MEMES = (
+    "peeky can't see in exclusive fullscreen 👻",
+    "go borderless bestie",
+)
+PRESENTMON_MEMES = (
+    "presentmon dipped 💀",
+    "no presentmon, no fps",
+)
 
 _MEMES: dict[str, tuple[str, ...]] = {
     "low": LOW_MEMES,
     "temp": TEMP_MEMES,
     "throttle": THROTTLE_MEMES,
     "playtime": PLAYTIME_MEMES,
+    "vsync": VSYNC_MEMES,
+    "fullscreen": FULLSCREEN_MEMES,
+    "presentmon": PRESENTMON_MEMES,
+}
+
+_PLAIN: dict[str, str] = {
+    "low": LOW_PLAIN,
+    "throttle": THROTTLE_PLAIN,
+    "vsync": VSYNC_PLAIN,
+    "fullscreen": FULLSCREEN_PLAIN,
+    "presentmon": PRESENTMON_PLAIN,
 }
 
 
@@ -46,12 +74,10 @@ def hint_text(
     """One sentence for ``kind``. Meme mode picks from that kind's list."""
     if meme:
         return rng.choice(_MEMES[kind])
-    if kind == "low":
-        return LOW_PLAIN
+    if kind in _PLAIN:
+        return _PLAIN[kind]
     if kind == "temp":
         return _temp_plain(temp_c, temp_is_gpu)
-    if kind == "throttle":
-        return THROTTLE_PLAIN
     if kind == "playtime":
         return _playtime_plain(playtime_minutes)
     raise ValueError(f"unknown hint kind {kind!r}")

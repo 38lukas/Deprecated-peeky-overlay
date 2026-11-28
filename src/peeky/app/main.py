@@ -12,7 +12,12 @@ from PySide6.QtWidgets import QApplication
 from peeky.app.controller import AppController
 from peeky.app.logs import setup_logging
 from peeky.capture import FrameCapture
-from peeky.dialogs import SessionsDialogHost, SettingsDialogHost, open_first_run
+from peeky.dialogs import (
+    DisplayCheckHost,
+    SessionsDialogHost,
+    SettingsDialogHost,
+    open_first_run,
+)
 from peeky.hotkeys import HotkeyManager, HotkeyWindow
 from peeky.overlay import OverlayWindow
 from peeky.recording import SessionDatabase, SessionRecorder, sessions_db_path
@@ -68,12 +73,18 @@ def main() -> None:
     # The overlay exists first; the benchmark banner is wired once the controller does.
     overlay.set_banner_source(controller.overlay_banner)
     overlay.set_on_target(controller.on_target)
+    overlay.set_on_window(controller.on_target_window)
+    controller.set_display_source(lambda: overlay.display_status)
+    # A window Peeky made borderless gets its frame back when Peeky ends (M9.2).
+    app.aboutToQuit.connect(controller.restore_all)
     overlay.position_dragged.connect(controller.on_position_dragged)
     overlay.scale_changed.connect(controller.on_scale_changed)
     settings_dialog = SettingsDialogHost(controller)
     controller.set_settings_opener(settings_dialog.open)
     sessions_dialog = SessionsDialogHost(database)
     controller.set_sessions_opener(sessions_dialog.open)
+    display_check = DisplayCheckHost(controller)
+    controller.set_display_check_opener(display_check.open)
 
     tray = PeekyTray(controller)
     tray.sync(settings)

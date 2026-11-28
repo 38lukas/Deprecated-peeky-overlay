@@ -29,6 +29,7 @@ from peeky.dialogs.appearance_fields import StyleFields
 from peeky.dialogs.appearance_form import (
     AppearanceForm,
     appearance_from_settings,
+    edited_style,
     reset_all,
     reset_group,
     with_style_edit,
@@ -37,17 +38,20 @@ from peeky.dialogs.appearance_form import (
 from peeky.dialogs.preview import PreviewPane
 from peeky.overlay.contrast import with_outline
 from peeky.settings import (
+    BUILTIN_THEME_NAMES,
     OverlayStyle,
     Settings,
     ThemeError,
     builtin_theme,
     builtin_themes,
     export_theme,
+    find_theme,
     import_theme,
     list_user_themes,
     sanitize_theme_filename,
     save_user_theme,
     themes_dir,
+    user_theme_path,
 )
 
 _CHANGED = " (geändert)"
@@ -95,6 +99,19 @@ class AppearancePage(QWidget):
         self.preview.set_style(form.style)
         self._loading = False
 
+    def set_context(self, settings: Settings, refresh_hz: float | None = None) -> None:
+        """The dialog's other values the preview and the hints depend on.
+
+        Layout, check boxes, scale, opacity and the red temperature limits come from
+        ``settings``; its style is ignored (the form's style is shown). ``refresh_hz``
+        is the game monitor's rate for "relativ zur Bildwiederholrate"; ``None`` = 60.
+        Does not tell ``on_change``.
+        """
+        self.preview_pane.set_context(settings)
+        self.fields.set_temp_limits(
+            settings.gpu_temp_limit_c, settings.cpu_temp_limit_c, refresh_hz=refresh_hz
+        )
+
     def _build(self) -> None:
         row = QHBoxLayout(self)
         scroll = _FormScroll()
@@ -115,7 +132,7 @@ class AppearancePage(QWidget):
         scroll.setWidget(inner)
         self.preview_pane = PreviewPane()
         self.preview = self.preview_pane.view
-        self.preview_pane.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self.preview_pane.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         row.addWidget(scroll, 1)
         row.addWidget(self.preview_pane)
         self.radius_spin = self.fields.ints["corner_radius_px"].spin
@@ -259,7 +276,7 @@ class AppearancePage(QWidget):
         if self._loading:
             return
         _name, theme = self._reference()
-        style = self._form.style.model_copy(update=self.fields.values())
+        style = edited_style(self._form.style, self.fields.values())
         self._commit(with_style_edit(self._form, style, theme), refresh=False)
 
     def _on_theme(self, index: int) -> None:
@@ -293,31 +310,79 @@ class AppearancePage(QWidget):
         self._commit(form, refresh=False)
 
     def _save_theme(self) -> None:
+        """Save under the typed name. A taken user name asks: Ja overwrites, Nein = "(2)".
+
+        A built-in name is never used: the theme becomes "Minimal (2)" and so on. The
+        name in the file is the name shown afterwards, so combo, F6 and profiles find it.
+        """
         base = self._form.theme_name.removesuffix(_CHANGED)
         name, ok = QInputDialog.getText(self, "Theme speichern", "Name:", text=base)
         if not ok or not name.strip():
             return
         cleaned = name.strip()
-        save_user_theme(self._directory(), cleaned, self._form.style)
+        overwrite = False
+        # A built-in name is numbered by ``save_user_theme``; the combo shows the new name.
+        builtin = cleaned.casefold() in {n.casefold() for n in BUILTIN_THEME_NAMES}
+        if not builtin and user_theme_path(self._directory(), cleaned) is not None:
+            answer = QMessageBox.question(
+                self,
+                "Theme speichern",
+                f"Es gibt schon ein Theme „{cleaned}“. Überschreiben?\n"
+                "Nein speichert es unter einem neuen Namen.",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No
+                | QMessageBox.StandardButton.Cancel,
+            )
+            if answer == QMessageBox.StandardButton.Cancel:
+                return
+            overwrite = answer == QMessageBox.StandardButton.Yes
+        try:
+            _path, saved = save_user_theme(
+                self._directory(), cleaned, self._form.style, overwrite=overwrite
+            )
+        except OSError as exc:
+            QMessageBox.warning(self, "Theme", f"Theme konnte nicht gespeichert werden: {exc}")
+            return
         self._reload_themes()
-        self._commit(with_theme(self._form, cleaned, self._form.style), refresh=True)
+        self._commit(with_theme(self._form, saved, self._form.style), refresh=True)
 
     def _import_theme(self) -> None:
+        """Load a theme file and copy it into the theme folder (collision rule "(2)").
+
+        A file already in the theme folder, or a user theme with the same name and look,
+        is not copied again. Only when the copy fails does the theme stay in memory.
+        """
         path, _selected = QFileDialog.getOpenFileName(
             self, "Theme importieren", str(self._directory()), "JSON (*.json)"
         )
         if not path:
             return
+        source = Path(path)
         try:
-            name, style, repairs = import_theme(Path(path))
+            name, style, repairs = import_theme(source)
         except ThemeError as exc:
             QMessageBox.warning(self, "Theme", str(exc))
             return
         if repairs:
             QMessageBox.information(self, "Theme", "\n".join(repairs))
-        self._imported.append((name, style))
+        name = self._store_import(source, name, style)
         self._reload_themes()
         self._commit(with_theme(self._form, name, style), refresh=True)
+
+    def _store_import(self, source: Path, name: str, style: OverlayStyle) -> str:
+        """The name the imported theme has in the theme folder after copying it there."""
+        directory = self._directory()
+        if find_theme(name, list_user_themes(directory)) == style:
+            return name  # the same look under that name is there already
+        if source.resolve().parent == directory.resolve() and name not in BUILTIN_THEME_NAMES:
+            return name
+        try:
+            _path, saved = save_user_theme(directory, name, style)
+        except OSError as exc:
+            QMessageBox.warning(self, "Theme", f"Theme konnte nicht kopiert werden: {exc}")
+            self._imported.append((name, style))
+            return name
+        return saved
 
     def _export_theme(self) -> None:
         base = self._form.theme_name.removesuffix(_CHANGED)

@@ -14,8 +14,10 @@ from peeky.settings import (
     FreePosition,
     GameProfile,
     Layout,
+    OverlayStyle,
     Settings,
     SettingsStore,
+    builtin_theme,
     load_settings,
 )
 
@@ -25,6 +27,7 @@ class FakeOverlay:
         self.visible: list[bool] = []
         self.click_through: list[bool] = []
         self.applied: list[Settings] = []
+        self.flashes: list[tuple[str, float]] = []
 
     def setVisible(self, visible: bool) -> None:
         self.visible.append(visible)
@@ -35,17 +38,21 @@ class FakeOverlay:
     def apply_settings(self, settings: Settings) -> None:
         self.applied.append(settings)
 
+    def flash_text(self, text: str, seconds: float = 1.5) -> None:
+        self.flashes.append((text, seconds))
+
 
 class FakeCapture:
     def __init__(self) -> None:
         self.pinned: list[str | None] = []
         self.target_name: str | None = None
+        self.target_hwnd: int | None = None
 
     def set_pinned_name(self, name: str | None) -> None:
         self.pinned.append(name)
 
     def status(self) -> CaptureStatus:
-        return CaptureStatus(self.target_name, None)
+        return CaptureStatus(self.target_name, None, target_hwnd=self.target_hwnd)
 
 
 class FakeRecorder:
@@ -93,6 +100,7 @@ def make(
     *,
     executable: str | None = None,
     task_runner: Callable | None = None,
+    user_themes: Callable | None = None,
 ):
     store = SettingsStore(tmp_path / "settings.json")
     overlay, capture, sensors = FakeOverlay(), FakeCapture(), FakeSensors()
@@ -111,6 +119,7 @@ def make(
                 "clock": clock,
                 "executable": executable,
                 "task_runner": task_runner,
+                "user_themes": user_themes if user_themes is not None else (lambda: ()),
             }.items()
             if value is not None
         },
@@ -218,7 +227,9 @@ def test_hotkey_handlers_cover_record_benchmark_and_m4_actions(tmp_path: Path) -
         HotkeyAction.OPEN_SETTINGS,
         HotkeyAction.RECORD,
         HotkeyAction.BENCHMARK,
+        HotkeyAction.NEXT_THEME,
     }
+    assert handlers[HotkeyAction.NEXT_THEME] == controller.next_theme
     assert handlers[HotkeyAction.BENCHMARK] == controller.start_benchmark
     handlers[HotkeyAction.TOGGLE_OVERLAY]()
     assert overlay.visible == [False]
@@ -367,7 +378,7 @@ def test_save_profile_uses_the_effective_values_and_does_nothing_without_a_targe
     messages: list[str] = []
     handler = logger.add(lambda message: messages.append(str(message)), level="INFO")
     try:
-        controller.save_profile()
+        assert controller.save_profile() is None
     finally:
         logger.remove(handler)
     assert store.settings.profiles == {}
@@ -376,7 +387,7 @@ def test_save_profile_uses_the_effective_values_and_does_nothing_without_a_targe
     store.update(profiles={"Game.exe": GameProfile(layout=Layout.COMPACT)})
     controller.on_target("Game.exe")
     assert overlay.applied[-1].layout is Layout.COMPACT
-    controller.save_profile()
+    assert controller.save_profile() == "Game.exe"
     assert store.settings.layout is Layout.STANDARD
     assert store.settings.profiles["Game.exe"].layout is Layout.COMPACT
     assert len(overlay.applied) == 1  # saving does not push settings onto the overlay again
@@ -457,3 +468,285 @@ def test_wheel_scale_is_saved_without_reapplying(tmp_path: Path) -> None:
     assert [s.scale_percent for s in seen] == [125]
     controller.on_scale_changed(125)
     assert len(seen) == 1
+
+
+def test_toggles_and_drag_survive_a_later_preview(tmp_path: Path) -> None:
+    controller, _, overlay, *_ = make(tmp_path)
+    controller.toggle_overlay()
+    controller.toggle_click_through()
+    controller.on_position_dragged(FreePosition(x=0.3, y=0.7))
+    controller.preview(controller.effective.model_copy(update={"opacity": 0.5}))
+    shown = overlay.applied[-1]
+    assert shown.overlay_visible is False
+    assert shown.click_through is False
+    assert shown.free_position == FreePosition(x=0.3, y=0.7)
+
+
+MINE = OverlayStyle(text="#FF0000FF", background="#00000000")
+
+
+def test_theme_hotkey_cycles_favorites_saves_and_flashes(tmp_path: Path) -> None:
+    controller, store, overlay, _, _, _, seen = make(tmp_path)
+    assert controller.next_theme() == "Minimal"
+    assert store.settings.theme_name == "Minimal"
+    assert store.settings.style == builtin_theme("Minimal")
+    assert load_settings(tmp_path / "settings.json").style == builtin_theme("Minimal")
+    assert overlay.applied[-1].style == builtin_theme("Minimal")
+    assert overlay.flashes == [("Minimal", 1.5)]
+    assert seen[-1].theme_name == "Minimal"
+
+    assert controller.next_theme() == "Peeky"
+    assert store.settings.style == OverlayStyle()
+    assert overlay.flashes[-1] == ("Peeky", 1.5)
+
+
+def test_theme_hotkey_skips_unknown_and_finds_user_themes(tmp_path: Path) -> None:
+    controller, store, overlay, *_ = make(tmp_path, user_themes=lambda: (("Mein", MINE),))
+    store.update(favorite_themes=("Peeky", "Gibt es nicht", "Mein"))
+    assert controller.next_theme() == "Mein"
+    assert store.settings.style == MINE
+    assert controller.next_theme() == "Peeky"
+    assert [name for name, _ in overlay.flashes] == ["Mein", "Peeky"]
+
+
+def test_theme_hotkey_without_usable_favorite_does_nothing(tmp_path: Path) -> None:
+    controller, store, overlay, *_ = make(tmp_path)
+    store.update(favorite_themes=("Weg",))
+    assert controller.next_theme() is None
+    assert store.settings.theme_name == "Peeky"
+    assert overlay.applied == []
+    assert overlay.flashes == []
+
+
+def test_theme_hotkey_keeps_the_profile_layout(tmp_path: Path) -> None:
+    controller, store, overlay, *_ = make(tmp_path)
+    store.update(profiles={"Game.exe": GameProfile(layout=Layout.COMPACT)})
+    controller.on_target("Game.exe")
+    controller.next_theme()
+    shown = overlay.applied[-1]
+    assert shown.layout is Layout.COMPACT
+    assert shown.style == builtin_theme("Minimal")
+    assert store.settings.layout is Layout.STANDARD
+
+
+def test_profile_theme_is_laid_over_the_overlay_only(tmp_path: Path) -> None:
+    controller, store, overlay, *_ = make(tmp_path, user_themes=lambda: (("Mein", MINE),))
+    store.update(
+        profiles={
+            "Game.exe": GameProfile(theme="Hell"),
+            "Other.exe": GameProfile(theme="Mein"),
+            "Plain.exe": GameProfile(layout=Layout.COMPACT),
+        }
+    )
+    controller.on_target("Game.exe")
+    assert overlay.applied[-1].style == builtin_theme("Hell")
+    assert overlay.applied[-1].theme_name == "Hell"
+    assert store.settings.style == OverlayStyle()
+    assert store.settings.theme_name == "Peeky"
+
+    controller.on_target("Other.exe")
+    assert overlay.applied[-1].style == MINE
+
+    controller.on_target("Plain.exe")  # no theme: the general look
+    assert overlay.applied[-1].style == OverlayStyle()
+    controller.on_target(None)
+    assert overlay.applied[-1].style == OverlayStyle()
+
+
+def test_unknown_profile_theme_uses_the_general_look_and_logs_once(tmp_path: Path) -> None:
+    controller, store, overlay, *_ = make(tmp_path)
+    store.update(profiles={"Game.exe": GameProfile(theme="Verloren", layout=Layout.COMPACT)})
+    messages: list[str] = []
+    handler = logger.add(lambda message: messages.append(str(message)), level="WARNING")
+    try:
+        controller.on_target("Game.exe")
+        controller.on_target(None)
+        controller.on_target("Game.exe")
+    finally:
+        logger.remove(handler)
+    assert overlay.applied[-1].style == OverlayStyle()
+    assert overlay.applied[-1].layout is Layout.COMPACT
+    assert sum("Verloren" in message for message in messages) == 1
+
+
+def test_save_profile_stores_the_shown_theme_only_when_it_is_its_own(tmp_path: Path) -> None:
+    controller, store, *_ = make(tmp_path)
+    controller.on_target("Game.exe")
+    controller.save_profile()
+    assert store.settings.profiles["Game.exe"].theme is None  # general look
+
+    store.update(profiles={"Game.exe": GameProfile(theme="Neon")})
+    controller.on_target("Game.exe")
+    controller.save_profile()
+    assert store.settings.profiles["Game.exe"].theme == "Neon"
+
+    edited = controller.effective.model_copy(
+        update={"style": MINE, "theme_name": "Neon (geändert)"}
+    )
+    controller.preview(edited)
+    controller.save_profile()
+    assert store.settings.profiles["Game.exe"].theme is None
+
+
+# --- M9.2 borderless, M7.3 "Randlos automatisch", M9.5 display check -----------------
+
+
+class FakeBorderless:
+    """Stands in for BorderlessWindow: records calls, never touches a window."""
+
+    def __init__(self, hwnd: int, windowed: bool = True, works: bool = True) -> None:
+        self.hwnd = hwnd
+        self.windowed = windowed
+        self.works = works
+        self.applied = False
+        self.calls: list[str] = []
+
+    def can_apply(self) -> bool:
+        return self.windowed and not self.applied
+
+    def apply(self) -> bool:
+        self.calls.append("apply")
+        if not self.can_apply() or not self.works:
+            return False
+        self.applied = True
+        return True
+
+    def restore(self) -> bool:
+        self.calls.append("restore")
+        was = self.applied
+        self.applied = False
+        return was
+
+
+def make_borderless(tmp_path: Path, windowed: bool = True, works: bool = True):
+    store = SettingsStore(tmp_path / "settings.json")
+    overlay, capture = FakeOverlay(), FakeCapture()
+    windows: dict[int, FakeBorderless] = {}
+
+    def factory(hwnd: int) -> FakeBorderless:
+        windows[hwnd] = FakeBorderless(hwnd, windowed, works)
+        return windows[hwnd]
+
+    controller = AppController(
+        store, overlay, capture=capture, user_themes=lambda: (), borderless_factory=factory
+    )
+    return controller, store, capture, windows
+
+
+def test_make_borderless_and_restore_the_target_window(tmp_path: Path) -> None:
+    from peeky.app.controller import (
+        BORDERLESS_ALREADY,
+        BORDERLESS_DONE,
+        BORDERLESS_NO_WINDOW,
+        RESTORE_DONE,
+        RESTORE_NOTHING,
+    )
+
+    controller, _, capture, windows = make_borderless(tmp_path)
+    assert controller.make_borderless() == BORDERLESS_NO_WINDOW
+    assert controller.target_windowed() is None
+    capture.target_name, capture.target_hwnd = "Game.exe", 0x42
+    controller.on_target("Game.exe")
+    assert controller.target_windowed() is True
+    assert controller.make_borderless() == BORDERLESS_DONE
+    assert controller.borderless_applied()
+    assert controller.make_borderless() == BORDERLESS_ALREADY
+    assert windows[0x42].calls == ["apply"]  # one object per handle, original kept
+    assert controller.restore_window() == RESTORE_DONE
+    assert not controller.borderless_applied()
+    assert controller.restore_window() == RESTORE_NOTHING
+
+
+def test_borderless_only_in_window_mode(tmp_path: Path) -> None:
+    from peeky.app.controller import BORDERLESS_FAILED, BORDERLESS_NOT_WINDOWED
+
+    controller, _, capture, windows = make_borderless(tmp_path, windowed=False)
+    capture.target_hwnd = 0x42
+    assert controller.make_borderless() == BORDERLESS_NOT_WINDOWED
+    assert windows[0x42].calls == []
+    controller, _, capture, _ = make_borderless(tmp_path, works=False)
+    capture.target_hwnd = 0x43
+    assert controller.make_borderless() == BORDERLESS_FAILED
+
+
+def test_exclusive_fullscreen_gets_the_explanation_instead(tmp_path: Path) -> None:
+    from peeky.app.controller import BORDERLESS_EXCLUSIVE
+    from peeky.metrics import DisplayStatus
+
+    controller, _, capture, windows = make_borderless(tmp_path)
+    capture.target_hwnd = 0x42
+    controller.set_display_source(lambda: DisplayStatus(target="Game.exe", exclusive=True))
+    assert controller.make_borderless() == BORDERLESS_EXCLUSIVE
+    assert windows[0x42].calls == []
+    assert controller.display_status().exclusive is True
+
+
+def test_target_change_keeps_the_window_and_quit_restores_all(tmp_path: Path) -> None:
+    controller, _, capture, windows = make_borderless(tmp_path)
+    capture.target_name, capture.target_hwnd = "A.exe", 0x1
+    controller.make_borderless()
+    capture.target_name, capture.target_hwnd = "B.exe", 0x2
+    controller.on_target("B.exe")
+    controller.make_borderless()
+    assert windows[0x1].applied  # a target change does not undo the user's choice
+    controller.restore_all()  # app.aboutToQuit
+    assert not windows[0x1].applied
+    assert not windows[0x2].applied
+
+
+def test_auto_borderless_from_the_profile_on_target_and_window_change(tmp_path: Path) -> None:
+    controller, store, capture, windows = make_borderless(tmp_path)
+    store.update(profiles={"Game.exe": GameProfile(borderless_auto=True)})
+    capture.target_name = "Game.exe"
+    controller.on_target("Game.exe")  # window handle not known yet
+    assert windows == {}
+    capture.target_hwnd = 0x42
+    controller.on_target_window(0x42)
+    assert windows[0x42].applied
+    controller.on_target_window(0x42)
+    assert windows[0x42].calls == ["apply"]  # once per handle
+    # Another game without the switch stays as it is.
+    capture.target_name, capture.target_hwnd = "Other.exe", 0x43
+    controller.on_target("Other.exe")
+    controller.on_target_window(0x43)
+    assert 0x43 not in windows
+
+
+def test_auto_borderless_skips_a_window_that_is_not_windowed(tmp_path: Path) -> None:
+    controller, store, capture, windows = make_borderless(tmp_path, windowed=False)
+    store.update(profiles={"Game.exe": GameProfile(borderless_auto=True)})
+    capture.target_name, capture.target_hwnd = "Game.exe", 0x42
+    controller.on_target("Game.exe")
+    controller.on_target_window(0x42)
+    assert windows[0x42].calls == []
+
+
+def test_set_auto_borderless_saves_the_profile_and_applies(tmp_path: Path) -> None:
+    controller, store, capture, windows = make_borderless(tmp_path)
+    assert controller.set_auto_borderless(True) is False  # no target, nothing saved
+    assert store.settings.profiles == {}
+    capture.target_name, capture.target_hwnd = "Game.exe", 0x42
+    controller.on_target("Game.exe")
+    assert controller.set_auto_borderless(True) is True
+    assert load_settings(store.path).profiles["Game.exe"].borderless_auto is True
+    assert controller.auto_borderless()
+    assert windows[0x42].applied
+    controller.set_auto_borderless(False)
+    assert not controller.auto_borderless()
+    assert windows[0x42].applied  # switching it off does not restore by itself
+
+
+def test_open_display_check_calls_the_opener(tmp_path: Path) -> None:
+    controller, *_ = make(tmp_path)
+    controller.open_display_check()  # not wired: only logged
+    opened: list[int] = []
+    controller.set_display_check_opener(lambda: opened.append(1))
+    controller.open_display_check()
+    assert opened == [1]
+
+
+def test_display_status_without_source_names_the_target(tmp_path: Path) -> None:
+    controller, _, capture, _ = make_borderless(tmp_path)
+    capture.target_name, capture.target_hwnd = "Game.exe", 0x42
+    status = controller.display_status()
+    assert (status.target, status.hwnd, status.refresh_hz) == ("Game.exe", 0x42, None)

@@ -66,18 +66,39 @@ class FreePosition(_Model):
 
 
 class GameProfile(_Model):
-    """Per-process overlay choices (M7.3). No theme, position, opacity or borderless mode.
+    """Per-process overlay choices (M7.3, M8.8, M9.2). No position or opacity.
 
     Stored on ``Settings.profiles`` under the process name. Lookup ignores case.
+    ``theme`` is a theme name (built-in or user theme); ``None`` keeps the general look.
+    ``borderless_auto`` makes the game's window borderless when it becomes the target
+    (only in window mode); it is not an overlay setting and has no ``Settings`` field.
+
+    Layout, corner and the hint switches are optional: ``None`` keeps the general value.
+    A profile saved from the tray sets all of them; one made only for "Randlos
+    automatisch" sets none, so it does not pin layout, corner or position. Older files
+    with full profiles load unchanged.
     """
 
-    layout: Layout = Layout.STANDARD
-    corner: Corner = Corner.TOP_LEFT
-    hints_enabled: bool = True
-    hint_low: bool = True
-    hint_temp: bool = True
-    hint_throttle: bool = True
-    hint_playtime: bool = False
+    layout: Layout | None = None
+    corner: Corner | None = None
+    hints_enabled: bool | None = None
+    hint_low: bool | None = None
+    hint_temp: bool | None = None
+    hint_throttle: bool | None = None
+    hint_playtime: bool | None = None
+    hint_vsync: bool | None = None
+    hint_fullscreen: bool | None = None
+    hint_presentmon: bool | None = None
+    theme: str | None = None
+    borderless_auto: bool = False
+
+    @field_validator("theme", mode="before")
+    @classmethod
+    def _blank_theme_is_none(cls, value: object) -> object:
+        """An empty theme name means "general look"."""
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
 
 class MetricToggles(_Model):
@@ -127,6 +148,9 @@ class Settings(_Model):
     hint_temp: bool = True
     hint_throttle: bool = True
     hint_playtime: bool = False
+    hint_vsync: bool = True  # M9.3
+    hint_fullscreen: bool = True  # M9.4: likely exclusive fullscreen
+    hint_presentmon: bool = True  # PresentMon gave up: no FPS
     # Same limits as the red temperature step (M8.4). Hints and that colour share them.
     gpu_temp_limit_c: int = Field(default=83, ge=50, le=110)
     cpu_temp_limit_c: int = Field(default=90, ge=50, le=110)

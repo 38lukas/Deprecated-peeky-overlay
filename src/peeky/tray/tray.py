@@ -1,9 +1,9 @@
-"""Tray icon with its menu (M4.3, sessions in M5.5, about in M6.3).
+"""Tray icon with its menu (M4.3, sessions in M5.5, about in M6.3, display check in M9.5).
 
 Without a taskbar entry this is the normal way to quit. The menu only calls the
 ``TrayActions`` (the ``AppController``); ``sync`` puts the check marks in line with the
 settings, also after a hotkey changed them. "Über Peeky" only shows text, so it is not
-a tray action. The display check (M9) joins the menu later.
+a tray action. "Anzeige-Check…" opens the display check (M9.5).
 """
 
 from __future__ import annotations
@@ -20,6 +20,15 @@ from peeky.tray.about import about_text
 from peeky.tray.icon import peeky_icon
 
 TOOLTIP = "Peeky"
+NO_GAME_MESSAGE = "Kein Spiel erkannt – Profil nicht gespeichert"
+_MESSAGE_MS = 4000
+
+
+def profile_message(name: str | None) -> str:
+    """German tray balloon after "Profil für dieses Spiel speichern"."""
+    if not name:
+        return NO_GAME_MESSAGE
+    return f"Profil für {name} gespeichert"
 
 
 class TrayActions(Protocol):
@@ -27,7 +36,11 @@ class TrayActions(Protocol):
     def toggle_click_through(self) -> None: ...
     def open_settings(self) -> None: ...
     def open_sessions(self) -> None: ...
-    def save_profile(self) -> None: ...
+    def open_display_check(self) -> None: ...
+    def save_profile(self) -> str | None:
+        """Save the profile for the current game. Returns its name, ``None`` without one."""
+        ...
+
     def quit(self) -> None: ...
 
 
@@ -49,9 +62,13 @@ class PeekyTray:
         self.settings_action = QAction("Einstellungen…", self.menu)
         self.settings_action.triggered.connect(lambda _checked=False: actions.open_settings())
         self.profile_action = QAction("Profil für dieses Spiel speichern", self.menu)
-        self.profile_action.triggered.connect(lambda _checked=False: actions.save_profile())
+        self.profile_action.triggered.connect(lambda _checked=False: self._save_profile())
         self.sessions_action = QAction("Sessions…", self.menu)
         self.sessions_action.triggered.connect(lambda _checked=False: actions.open_sessions())
+        self.display_check_action = QAction("Anzeige-Check…", self.menu)
+        self.display_check_action.triggered.connect(
+            lambda _checked=False: actions.open_display_check()
+        )
         self.about_action = QAction("Über Peeky", self.menu)
         self.about_action.triggered.connect(lambda _checked=False: self._show_about())
         self.quit_action = QAction("Beenden", self.menu)
@@ -63,6 +80,7 @@ class PeekyTray:
         self.menu.addAction(self.settings_action)
         self.menu.addAction(self.profile_action)
         self.menu.addAction(self.sessions_action)
+        self.menu.addAction(self.display_check_action)
         self.menu.addSeparator()
         self.menu.addAction(self.about_action)
         self.menu.addSeparator()
@@ -82,6 +100,17 @@ class PeekyTray:
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setText(about_text())
         box.exec()
+
+    def _save_profile(self) -> str:
+        """Save and tell the user in a tray balloon whether it worked. Returns the text."""
+        result = self._actions.save_profile()
+        name = result if isinstance(result, str) else None
+        text = profile_message(name)
+        icon = (
+            QSystemTrayIcon.MessageIcon.Information if name else QSystemTrayIcon.MessageIcon.Warning
+        )
+        self.icon.showMessage(TOOLTIP, text, icon, _MESSAGE_MS)
+        return text
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         """A double-click on the symbol opens the settings."""

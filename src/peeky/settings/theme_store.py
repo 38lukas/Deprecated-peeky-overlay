@@ -21,7 +21,11 @@ from pydantic import ValidationError
 
 from peeky.app.paths import app_data_dir
 from peeky.settings.style import OverlayStyle
-from peeky.settings.themes import ThemeError
+from peeky.settings.themes import (
+    BUILTIN_THEME_NAMES,
+    ThemeError,
+    numbered_theme_name,
+)
 
 _THEME_VERSION = 1
 _FILENAME_PUNCTUATION = set('<>:"/\\|?*')
@@ -104,11 +108,59 @@ def theme_file(directory: Path, name: str) -> Path:
         number += 1
 
 
-def save_user_theme(directory: Path, name: str, style: OverlayStyle) -> Path:
-    """Pick a free file name, write the theme, and return that path."""
-    path = theme_file(directory, name)
-    export_theme(path, name, style)
-    return path
+def user_theme_path(directory: Path, name: str) -> Path | None:
+    """The file in ``directory`` that holds the user theme ``name`` (case ignored), or ``None``."""
+    folded = name.casefold()
+    for path, theme_name in _named_files(directory):
+        if theme_name.casefold() == folded:
+            return path
+    return None
+
+
+def save_user_theme(
+    directory: Path, name: str, style: OverlayStyle, *, overwrite: bool = False
+) -> tuple[Path, str]:
+    """Write a user theme; return ``(path, saved name)``.
+
+    Without ``overwrite`` a taken name becomes ``"name (2)"`` and so on, in the file name
+    and in the JSON alike. Taken are the built-in names, the user themes in ``directory``
+    and existing file names. ``overwrite`` replaces the file of the user theme ``name``;
+    a built-in name is never overwritten and gets a number instead.
+    """
+    cleaned = name.strip() or "Theme"
+    if overwrite and cleaned.casefold() not in {n.casefold() for n in BUILTIN_THEME_NAMES}:
+        path = user_theme_path(directory, cleaned) or directory / (
+            f"{sanitize_theme_filename(cleaned)}.json"
+        )
+        export_theme(path, cleaned, style)
+        return path, cleaned
+    taken = {n.casefold() for n in BUILTIN_THEME_NAMES}
+    taken.update(theme_name.casefold() for _path, theme_name in _named_files(directory))
+    number = 1
+    while True:
+        candidate = numbered_theme_name(cleaned, number)
+        path = directory / f"{sanitize_theme_filename(candidate)}.json"
+        if candidate.casefold() not in taken and not path.exists():
+            break
+        number += 1
+    export_theme(path, candidate, style)
+    return path, candidate
+
+
+def _named_files(directory: Path) -> list[tuple[Path, str]]:
+    """``(path, theme name)`` of every readable theme file in ``directory``."""
+    if not directory.is_dir():
+        return []
+    found: list[tuple[Path, str]] = []
+    for path in sorted(directory.glob("*.json")):
+        if not path.is_file():
+            continue
+        try:
+            theme_name, _style, _repairs = import_theme(path)
+        except ThemeError:
+            continue
+        found.append((path, theme_name))
+    return found
 
 
 def list_user_themes(directory: Path) -> tuple[tuple[str, OverlayStyle], ...]:

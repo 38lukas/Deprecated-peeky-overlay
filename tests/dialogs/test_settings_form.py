@@ -126,9 +126,12 @@ def test_hint_fields_round_trip_and_profiles_stay() -> None:
     assert form.gpu_temp_limit_c == 80
     assert form.meme_mode is True
     assert form.autostart is True
-    edited = _with(form, hint_low=False, cpu_temp_limit_c=100, meme_mode=False)
+    assert (form.hint_vsync, form.hint_fullscreen, form.hint_presentmon) == (True, True, True)
+    edited = _with(form, hint_low=False, cpu_temp_limit_c=100, meme_mode=False, hint_vsync=False)
     new = settings_from_form(edited, current)
     assert new.hint_low is False
+    assert new.hint_vsync is False
+    assert new.hint_fullscreen is True
     assert new.cpu_temp_limit_c == 100
     assert new.meme_mode is False
     assert new.playtime_minutes == 30
@@ -160,5 +163,49 @@ def test_hotkey_hints_list_all_keys_active_first() -> None:
     hints = hotkey_hints()
     assert len(hints) == len(HOTKEYS)
     assert hints[0] == ("Strg+Umschalt+F9", "Overlay ein/aus")
-    assert hints[-1] == ("Strg+Umschalt+F7", "Benchmark starten")
+    assert ("Strg+Umschalt+F7", "Benchmark starten") in hints
+    assert hints[-1] == ("Strg+Umschalt+F6", "Nächstes Lieblings-Theme")
     assert all("ab M5" not in description for _, description in hints)
+
+
+def test_general_preview_replaces_only_edited_fields() -> None:
+    from peeky.dialogs.settings_form import general_preview, restore_general
+
+    loaded = Settings(layout=Layout.COMPACT, scale_percent=125, corner=Corner.TOP_LEFT)
+    # The overlay shows a profile layout and a Ctrl+wheel scale.
+    shown = loaded.model_copy(update={"layout": Layout.BENCHMARK, "scale_percent": 150})
+    form = _with(form_from_settings(loaded), opacity_percent=50)
+    preview, before = general_preview(shown, loaded, form, {})
+    assert preview.opacity == 0.5
+    assert preview.layout is Layout.BENCHMARK
+    assert preview.scale_percent == 150
+    assert before == {"opacity": shown.opacity}
+    assert restore_general(preview, before) == shown
+
+
+def test_general_preview_edit_back_restores_the_shown_value() -> None:
+    from peeky.dialogs.settings_form import general_preview, restore_general
+
+    loaded = Settings(
+        layout=Layout.COMPACT, corner=Corner.TOP_LEFT, free_position=FreePosition(x=0.1, y=0.2)
+    )
+    shown = loaded.model_copy(update={"layout": Layout.BENCHMARK})
+    edited = _with(
+        form_from_settings(loaded),
+        layout=Layout.STANDARD,
+        corner=Corner.BOTTOM_RIGHT,
+        metrics={"vram": False},
+        scale_percent=175,
+    )
+    preview, before = general_preview(shown, loaded, edited, {})
+    assert preview.layout is Layout.STANDARD
+    assert preview.corner is Corner.BOTTOM_RIGHT
+    assert preview.free_position is None
+    assert preview.metrics.vram is False
+    assert preview.scale_percent == 175
+    # The overlay now shows the preview; the form goes back to the loaded values.
+    back, before = general_preview(preview, loaded, form_from_settings(loaded), before)
+    assert back.layout is Layout.BENCHMARK
+    assert back.free_position == loaded.free_position
+    assert back == shown
+    assert restore_general(preview, before) == shown

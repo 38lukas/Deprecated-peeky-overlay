@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF
 from PySide6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -24,9 +24,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from peeky.dialogs.appearance_form import style_bounds
+from peeky.dialogs.appearance_form import (
+    POINT_FIELDS,
+    POINT_STEP,
+    accent_note,
+    inactive_fields,
+    style_bounds,
+    threshold_conflicts,
+)
 from peeky.dialogs.settings_form import METRIC_LABELS
 from peeky.overlay.contrast import readability_warning
+from peeky.overlay.fonts import enable_tabular
 from peeky.settings import (
     BACKGROUND_SHAPE_LABELS,
     COLOR_TARGET_LABELS,
@@ -42,6 +50,32 @@ from peeky.settings import (
     font_warning,
     parse_color,
 )
+
+DEFAULT_HZ = 60.0  # same default as ``overlay/thresholds.py`` without a known monitor
+TABULAR_WARNING = "Schrift hat keine festen Ziffern"
+BAR_WIDTH_HINT = "Die Leiste passt ihre Breite immer automatisch an."
+# Mirrors ``TileStyle._value_color``: the FPS number gets ``accent`` in every layout
+# (the bar too) while it has no level, i.e. both FPS limits are off.
+ACCENT_TOOLTIP = (
+    "Farbe der FPS-Zahl in allen Layouts, auch in der „Leiste“. Sie wirkt nur, solange "
+    "die FPS-Zahl keine Stufe hat, also wenn beide FPS-Farbschwellen aus sind. Sonst "
+    "hat die Zahl die Stufenfarbe (Gut/Warnung/Kritisch), bei Färbung "
+    "„Zeilenhintergrund“ die Textfarbe."
+)
+
+
+def has_tabular_digits(family: str) -> bool:
+    """True when "1111" and "8888" are equally wide in ``family``.
+
+    Tabular figures are switched on first where Qt can (``enable_tabular``), so this is
+    what the tile will draw, not only what the font does by default.
+    """
+    font = QFont(family)
+    font.setPointSizeF(24.0)
+    enable_tabular([font])
+    metrics = QFontMetricsF(font)
+    return abs(metrics.horizontalAdvance("1111") - metrics.horizontalAdvance("8888")) < 0.01
+
 
 _COLOR_ROLES = (
     ("text", "Text"),
@@ -97,6 +131,53 @@ class BoundInt(QWidget):
         self.changed.emit()
 
 
+class BoundPoint(QWidget):
+    """Slider plus a half-point spin box for a point size. Range from ``style_bounds``."""
+
+    changed = Signal()
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        low, high = style_bounds(name)
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.spin = QDoubleSpinBox()
+        # The slider counts half points: 10,5 pt is 21.
+        self.slider.setRange(round(low / POINT_STEP), round(high / POINT_STEP))
+        self.spin.setDecimals(1)
+        self.spin.setSingleStep(POINT_STEP)
+        self.spin.setRange(float(low), float(high))
+        self.spin.setSuffix(" pt")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.slider, 1)
+        layout.addWidget(self.spin)
+        self.slider.valueChanged.connect(self._on_slider)
+        self.spin.valueChanged.connect(self._on_spin)
+
+    def value(self) -> float:
+        return float(self.spin.value())
+
+    def set_value(self, value: float) -> None:
+        self.slider.blockSignals(True)
+        self.spin.blockSignals(True)
+        self.spin.setValue(float(value))
+        self.slider.setValue(round(float(value) / POINT_STEP))
+        self.slider.blockSignals(False)
+        self.spin.blockSignals(False)
+
+    def _on_slider(self, steps: int) -> None:
+        self.spin.blockSignals(True)
+        self.spin.setValue(steps * POINT_STEP)
+        self.spin.blockSignals(False)
+        self.changed.emit()
+
+    def _on_spin(self, value: float) -> None:
+        self.slider.blockSignals(True)
+        self.slider.setValue(round(value / POINT_STEP))
+        self.slider.blockSignals(False)
+        self.changed.emit()
+
+
 class BoundFloat(QWidget):
     """One decimal spin for a ratio. The range is ``style_bounds`` of ``name``."""
 
@@ -112,7 +193,11 @@ class BoundFloat(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.spin)
-        self.spin.valueChanged.connect(self.changed.emit)
+        # valueChanged carries the float; ``changed`` has no argument.
+        self.spin.valueChanged.connect(self._on_spin)
+
+    def _on_spin(self, _value: float) -> None:
+        self.changed.emit()
 
     def value(self) -> float:
         return float(self.spin.value())
@@ -190,12 +275,17 @@ class StyleFields(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.ints: dict[str, BoundInt] = {}
+        self.points: dict[str, BoundPoint] = {}
         self.floats: dict[str, BoundFloat] = {}
         self.checks: dict[str, QCheckBox] = {}
         self.colors: dict[str, ColorButton] = {}
         self.reset_buttons: dict[str, QPushButton] = {}
         self._loaded_family = "Segoe UI"
         self._font_touched = False
+        self._temp_limits = (83.0, 90.0)
+        self._refresh_hz = DEFAULT_HZ
+        self._style: OverlayStyle | None = None
+        self._forms: dict[QWidget, QFormLayout] = {}
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         self._root = root
@@ -216,6 +306,8 @@ class StyleFields(QWidget):
         self.colors["border"].set_color(style.border)
         for name, widget in self.ints.items():
             widget.set_value(int(getattr(style, name)))
+        for name, widget in self.points.items():
+            widget.set_value(float(getattr(style, name)))
         for name, widget in self.floats.items():
             widget.set_value(float(getattr(style, name)))
         for name, box in self.checks.items():
@@ -262,19 +354,29 @@ class StyleFields(QWidget):
         }
         for name, widget in self.ints.items():
             data[name] = widget.value()
+        for name, widget in self.points.items():
+            data[name] = widget.value()
         for name, widget in self.floats.items():
             data[name] = widget.value()
         for name, button in self.colors.items():
             data[name] = button.color()
         for name, box in self.checks.items():
             data[name] = box.isChecked()
-        # Point sizes are floats on the model. The spin stores whole numbers.
-        for name in ("process_pt", "fps_pt", "value_pt", "label_pt"):
-            data[name] = float(self.ints[name].value())
         return data
 
+    def set_temp_limits(
+        self, gpu_bad_c: float, cpu_bad_c: float, *, refresh_hz: float | None = None
+    ) -> None:
+        """Red temperature limits from "Hinweise" and the monitor Hz (``None`` = 60),
+        for the threshold cross-check."""
+        self._temp_limits = (float(gpu_bad_c), float(cpu_bad_c))
+        self._refresh_hz = DEFAULT_HZ if not refresh_hz or refresh_hz <= 0 else float(refresh_hz)
+        if self._style is not None:
+            self.sync_warnings(self._style)
+
     def sync_warnings(self, style: OverlayStyle) -> None:
-        """Font-missing and contrast hints. The tabular line depends only on Qt."""
+        """Hints and greyed-out fields for ``style``: font, digits, contrast, limits."""
+        self._style = style
         missing = font_warning(style.font_family, QFontDatabase.families())
         self.font_warning.setVisible(missing is not None)
         if missing is not None:
@@ -285,6 +387,34 @@ class StyleFields(QWidget):
         self.outline_button.setVisible(show)
         if text is not None:
             self.readability.setText(text)
+        tabular_missing = style.tabular_figures and not has_tabular_digits(style.font_family)
+        self.tabular_warning.setVisible(tabular_missing)
+        conflicts = threshold_conflicts(
+            style, *self._temp_limits, refresh_hz=self._refresh_hz
+        )
+        self.threshold_warning.setVisible(bool(conflicts))
+        self.threshold_warning.setText("\n".join(conflicts))
+        note = accent_note(style)
+        self.accent_note.setVisible(note is not None)
+        self.accent_note.setText(note or "")
+        self._sync_enabled(style)
+
+    def _sync_enabled(self, style: OverlayStyle) -> None:
+        inactive = inactive_fields(style)
+        widgets: dict[str, QWidget] = {
+            "width_px": self.ints["width_px"],
+            "outline_px": self.ints["outline_px"],
+            "shadow_px": self.ints["shadow_px"],
+            "effect": self.colors["effect"],
+            "border": self.colors["border"],
+        }
+        for name, widget in widgets.items():
+            enabled = name not in inactive
+            widget.setEnabled(enabled)
+            form = self._forms.get(widget)
+            label = None if form is None else form.labelForField(widget)
+            if label is not None:
+                label.setEnabled(enabled)
 
     def _emit(self, *_args: object) -> None:
         if not getattr(self, "_loading", False):
@@ -313,6 +443,13 @@ class StyleFields(QWidget):
         widget = BoundInt(name, suffix)
         widget.changed.connect(self._emit)
         self.ints[name] = widget
+        self._forms[widget] = form
+        form.addRow(label, widget)
+
+    def _add_point(self, form: QFormLayout, label: str, name: str) -> None:
+        widget = BoundPoint(name)
+        widget.changed.connect(self._emit)
+        self.points[name] = widget
         form.addRow(label, widget)
 
     def _add_check_int(
@@ -356,6 +493,7 @@ class StyleFields(QWidget):
         button = ColorButton(caption)
         button.changed.connect(self._emit)
         self.colors[name] = button
+        self._forms[button] = form
         form.addRow(caption + ":", button)
 
     def _build_background(self) -> None:
@@ -380,22 +518,22 @@ class StyleFields(QWidget):
         self.font_warning = QLabel()
         self.font_warning.setWordWrap(True)
         form.addRow(self.font_warning)
-        self.tabular_warning = QLabel("Schrift hat keine festen Ziffern")
+        self.tabular_warning = QLabel(TABULAR_WARNING)
         self.tabular_warning.setWordWrap(True)
-        self.tabular_warning.setVisible(not hasattr(QFont(), "setFeature"))
+        self.tabular_warning.setVisible(False)
         form.addRow(self.tabular_warning)
         self.weight = _enum_combo(FONT_WEIGHT_LABELS)
         self.weight.currentIndexChanged.connect(self._emit)
         form.addRow("Stärke:", self.weight)
-        self._add_int(form, "Prozessname:", "process_pt", " pt")
-        self._add_int(form, "FPS-Zahl:", "fps_pt", " pt")
-        self._add_int(form, "Werte:", "value_pt", " pt")
-        self._add_int(form, "Beschriftungen:", "label_pt", " pt")
+        for label, name in zip(
+            ("Prozessname:", "FPS-Zahl:", "Werte:", "Beschriftungen:"), POINT_FIELDS, strict=True
+        ):
+            self._add_point(form, label, name)
         self.effect = _enum_combo(TEXT_EFFECT_LABELS)
         self.effect.currentIndexChanged.connect(self._emit)
         form.addRow("Effekt:", self.effect)
-        self._add_int(form, "Kontur:", "outline_px", " px")
-        self._add_int(form, "Schatten:", "shadow_px", " px")
+        self._add_int(form, "Konturbreite:", "outline_px", " px")
+        self._add_int(form, "Schattenversatz:", "shadow_px", " px")
         self._add_color(form, "effect", "Effektfarbe")
         self.label_style = _enum_combo(LABEL_STYLE_LABELS)
         self.label_style.currentIndexChanged.connect(self._emit)
@@ -416,6 +554,10 @@ class StyleFields(QWidget):
             self.colors[key] = button
             grid.addWidget(button, index // 3, index % 3)
         outer.addLayout(grid)
+        self.colors["accent"].setToolTip(ACCENT_TOOLTIP)
+        self.accent_note = QLabel()
+        self.accent_note.setWordWrap(True)
+        outer.addWidget(self.accent_note)
         self.readability = QLabel()
         self.readability.setWordWrap(True)
         self.outline_button = QPushButton("Kontur einschalten")
@@ -436,9 +578,10 @@ class StyleFields(QWidget):
         self._add_check(form, "fps_relative_to_hz", "Relativ zur Bildwiederholrate")
         self._add_check_float(form, "1%-Low rot unter:", "low_bad_ratio", "low_bad_enabled")
         self._add_check_float(form, "1%-Low gelb unter:", "low_warn_ratio", "low_warn_enabled")
-        self._add_check_int(form, "GPU gelb ab:", "gpu_temp_warn_c", " °C", "temp_warn_enabled")
+        self._add_check(form, "temp_warn_enabled", "Temperatur gelb (GPU und CPU)")
+        self._add_int(form, "GPU gelb ab:", "gpu_temp_warn_c", " °C")
         self._add_int(form, "CPU gelb ab:", "cpu_temp_warn_c", " °C")
-        self._add_check(form, "temp_bad_enabled", "Temperatur rot")
+        self._add_check(form, "temp_bad_enabled", "Temperatur rot (Grenzen GPU/CPU aus „Hinweise“)")
         self._add_check_int(form, "Stotterer gelb ab:", "stutter_warn", "", "stutter_warn_enabled")
         self._add_check_int(form, "Stotterer rot ab:", "stutter_bad", "", "stutter_bad_enabled")
         self.color_target = _enum_combo(COLOR_TARGET_LABELS)
@@ -447,6 +590,11 @@ class StyleFields(QWidget):
         note = QLabel("Rot bleibt die Grenze aus den Hinweisen.")
         note.setWordWrap(True)
         form.addRow(note)
+        self.threshold_warning = QLabel()
+        self.threshold_warning.setWordWrap(True)
+        self.threshold_warning.setStyleSheet("color: #C0392B;")
+        self.threshold_warning.setVisible(False)
+        form.addRow(self.threshold_warning)
 
     def _build_order(self) -> None:
         form = self._group("Anordnung", "order")
@@ -466,8 +614,10 @@ class StyleFields(QWidget):
         form.addRow(buttons)
         self.width_mode = _enum_combo(WIDTH_MODE_LABELS)
         self.width_mode.currentIndexChanged.connect(self._emit)
-        form.addRow("Breite:", self.width_mode)
-        self._add_int(form, "Breite:", "width_px", " px")
+        form.addRow("Kachelbreite:", self.width_mode)
+        self._add_int(form, "Feste Breite (px):", "width_px", " px")
+        for widget in (self.width_mode, self.ints["width_px"]):
+            widget.setToolTip(BAR_WIDTH_HINT)
         self.fps_placement = _enum_combo(FPS_PLACEMENT_LABELS)
         self.fps_placement.currentIndexChanged.connect(self._emit)
         form.addRow("FPS:", self.fps_placement)

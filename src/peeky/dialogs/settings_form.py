@@ -74,6 +74,9 @@ class FormValues:
     hint_temp: bool = True
     hint_throttle: bool = True
     hint_playtime: bool = False
+    hint_vsync: bool = True
+    hint_fullscreen: bool = True
+    hint_presentmon: bool = True
     gpu_temp_limit_c: int = 83
     cpu_temp_limit_c: int = 90
     playtime_minutes: int = 120
@@ -96,6 +99,9 @@ def form_from_settings(settings: Settings) -> FormValues:
         hint_temp=settings.hint_temp,
         hint_throttle=settings.hint_throttle,
         hint_playtime=settings.hint_playtime,
+        hint_vsync=settings.hint_vsync,
+        hint_fullscreen=settings.hint_fullscreen,
+        hint_presentmon=settings.hint_presentmon,
         gpu_temp_limit_c=settings.gpu_temp_limit_c,
         cpu_temp_limit_c=settings.cpu_temp_limit_c,
         playtime_minutes=settings.playtime_minutes,
@@ -126,6 +132,9 @@ def settings_from_form(form: FormValues, current: Settings) -> Settings:
         hint_temp=form.hint_temp,
         hint_throttle=form.hint_throttle,
         hint_playtime=form.hint_playtime,
+        hint_vsync=form.hint_vsync,
+        hint_fullscreen=form.hint_fullscreen,
+        hint_presentmon=form.hint_presentmon,
         gpu_temp_limit_c=form.gpu_temp_limit_c,
         cpu_temp_limit_c=form.cpu_temp_limit_c,
         playtime_minutes=form.playtime_minutes,
@@ -135,6 +144,67 @@ def settings_from_form(form: FormValues, current: Settings) -> Settings:
     if form.reset_position or form.corner != current.corner:
         data["free_position"] = None
     return Settings.model_validate(data)
+
+
+# Fields of "Allgemein" that are shown on the overlay at once, before OK (M8.7 style).
+PREVIEW_FIELDS = ("metrics", "layout", "corner", "offset_px", "opacity", "scale_percent")
+
+
+def _preview_values(form: FormValues, base: Settings) -> dict[str, object]:
+    return {
+        "metrics": MetricToggles(**{**base.metrics.model_dump(), **form.metrics}),
+        "layout": form.layout,
+        "corner": form.corner,
+        "offset_px": form.offset_px,
+        "opacity": form.opacity_percent / 100,
+        "scale_percent": form.scale_percent,
+    }
+
+
+def _edited(name: str, form: FormValues, loaded: FormValues) -> bool:
+    if name == "metrics":
+        return {**loaded.metrics, **form.metrics} != loaded.metrics
+    if name == "opacity":
+        return form.opacity_percent != loaded.opacity_percent
+    return getattr(form, name) != getattr(loaded, name)
+
+
+def general_preview(
+    shown: Settings,
+    loaded: Settings,
+    form: FormValues,
+    before: dict[str, object],
+) -> tuple[Settings, dict[str, object]]:
+    """Provisional overlay settings for the "Allgemein" fields, and the values to restore.
+
+    ``shown`` is what the overlay shows now (a game profile, a wheel scale, an earlier
+    preview), ``loaded`` what the dialog loaded. Only a field that differs from
+    ``loaded`` replaces the value in ``shown``; its value in ``shown`` is remembered in
+    the returned ``before`` the first time. A field edited back to ``loaded`` gets its
+    remembered value again, so a profile or a wheel scale stays. A new corner drops the
+    dragged position on the copy, as "OK" would. ``before`` itself is not changed.
+    """
+    remembered = dict(before)
+    loaded_form = form_from_settings(loaded)
+    values = _preview_values(form, loaded)
+    update: dict[str, object] = {}
+    for name in PREVIEW_FIELDS:
+        if _edited(name, form, loaded_form):
+            remembered.setdefault(name, getattr(shown, name))
+            update[name] = values[name]
+        elif name in remembered:
+            update[name] = remembered[name]
+    if form.corner != loaded.corner:
+        remembered.setdefault("free_position", shown.free_position)
+        update["free_position"] = None
+    elif "free_position" in remembered:
+        update["free_position"] = remembered["free_position"]
+    return shown.model_copy(update=update), remembered
+
+
+def restore_general(shown: Settings, before: dict[str, object]) -> Settings:
+    """``shown`` with the values ``general_preview`` remembered. Cancel uses this."""
+    return shown.model_copy(update=before)
 
 
 def hotkey_hints() -> list[tuple[str, str]]:

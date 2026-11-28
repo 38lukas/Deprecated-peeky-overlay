@@ -10,6 +10,8 @@
 - ``tile``: measures and paints the tile for one layout (M4.4)
 - ``window``: Qt window, refresh timer, settings, monitor of the game, dragging
 - ``contrast``, ``sample``: WCAG contrast and deterministic preview data, no Qt (M8.7)
+- ``render_cache``: cached static layer, outline LRU and paint timing (M8.9)
+- ``outline``: the text effect "Kontur" from cached glyph and text images (M8.9)
 """
 
 from peeky.overlay.contrast import (
@@ -20,6 +22,7 @@ from peeky.overlay.contrast import (
 )
 from peeky.overlay.layouts import LayoutPlan, TileContent, layout_plan, tile_content
 from peeky.overlay.placement import free_position_from, tile_position
+from peeky.overlay.render_cache import LruCache, PaintTimer, RenderCache
 from peeky.overlay.sample import SampleFrame, sample_frame
 from peeky.overlay.style import (
     ResolvedStyle,
@@ -45,9 +48,12 @@ __all__ = [
     "FrameStats",
     "LayoutPlan",
     "Level",
+    "LruCache",
     "OverlayRow",
     "OverlayText",
     "OverlayWindow",
+    "PaintTimer",
+    "RenderCache",
     "ResolvedStyle",
     "SampleFrame",
     "TileContent",

@@ -5,8 +5,9 @@
 multiply by devicePixelRatio: Qt's logical coordinates already follow the monitor
 DPI, and multiplying again would double-scale. Font sizes stay in points.
 
-``auto_width_samples`` returns fixed German sample strings for automatic width.
-It never sees a live value. ``standard_keys`` is the Standard-layout row order.
+``auto_width_samples`` returns fixed German sample strings for automatic width,
+``value_samples`` the widest value per metric id (for "Leiste"). Neither sees a
+live value. ``standard_keys`` is the Standard-layout row order.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from peeky.overlay.text import caption
 from peeky.settings import (
     COLOR_FIELDS,
     BackgroundShape,
@@ -29,12 +31,6 @@ from peeky.settings import (
     normalize_metric_order,
     parse_color,
 )
-
-# Longest caption per label style. "Keine" draws no label, so it has no sample.
-_LABEL_SAMPLES: dict[LabelStyle, str] = {
-    LabelStyle.LONG: "PC-Latenz",
-    LabelStyle.SHORT: "Latenz",
-}
 
 # TileMetrics at 100 %: big FPS is 36 pt beside 26 pt, big rows are 24 pt beside 11 pt.
 _BIG_FPS_PT_AT_100 = 36
@@ -169,36 +165,124 @@ def resolve_style(style: OverlayStyle, scale_percent: int = 100) -> ResolvedStyl
     )
 
 
+# Long captions by metric id, as ``overlay.text`` writes them. The GPU name has none.
+LONG_LABELS: dict[str, str] = {
+    "fps": "FPS",
+    "low_1": "1%-Low",
+    "low_01": "0,1%-Low",
+    "stutter": "Stotterer",
+    "bound": "Limit",
+    "pc_latency": "PC-Latenz",
+    "gpu_name": "",
+    "cpu": "CPU",
+    "gpu": "GPU",
+    "vram": "VRAM",
+    "ram": "RAM",
+    "gpu_temp": "GPU-Temp",
+}
+
+# Rows in the frame column: frame values, "Kompakt" GPU-Temp, FPS as a row, and the
+# benchmark countdown and summary rows (their captions have no short form).
+_FRAME_KEYS = ("fps", "low_1", "low_01", "stutter", "bound", "pc_latency", "gpu_temp")
+_EXTRA_FRAME_LABELS = {
+    "benchmark": "Start",
+    "duration": "Dauer",
+    "bounds": "Limit",
+    "gpu_max": "GPU max",
+    "cpu_max": "CPU max",
+}
+_SENSOR_KEYS = ("cpu", "gpu", "vram", "ram")
+_BIG_ROW_KEYS = ("low_1", "low_01")
+
+PROCESS_SAMPLE = "88888888.exe"
+GPU_NAME_SAMPLE = "NVIDIA GeForce RTX 4090"
+
+
+def _unit(number: str, unit: str, show_units: bool) -> str:
+    return f"{number} {unit}" if show_units else number
+
+
+def value_samples(show_units: bool) -> dict[str, str]:
+    """Widest possible value text per metric id. Fixed strings, never a live value.
+
+    German notation with a decimal comma. Lows and FPS are ``"888"``, loads
+    ``"100 %"``, temperatures ``"100 °C"``, the GPU clock ``"8888 MHz"`` and memory
+    ``"88,8 / 88,8 GB"``. Without units only the numbers stay.
+    """
+    percent = _unit("100", "%", show_units)
+    temp = _unit("100", "°C", show_units)
+    memory = _unit("88,8 / 88,8", "GB", show_units)
+    return {
+        "fps": "888",
+        "low_1": "888",
+        "low_01": "888",
+        "stutter": "888/min" if show_units else "888",
+        "bound": "ausgeglichen",
+        "pc_latency": _unit("888", "ms", show_units),
+        "gpu_name": GPU_NAME_SAMPLE,
+        "cpu": f"{percent}  {temp}",
+        "gpu": f"{percent}  {temp}  {_unit('8888', 'MHz', show_units)}",
+        "vram": memory,
+        "ram": memory,
+        "gpu_temp": temp,
+    }
+
+
+def label_for(key: str, label_style: LabelStyle) -> str:
+    """Caption of ``key`` for ``label_style``, the same text ``overlay.text`` writes."""
+    long = LONG_LABELS.get(key) or _EXTRA_FRAME_LABELS.get(key, "")
+    return caption(key, long, label_style)
+
+
 @dataclass(frozen=True, slots=True)
 class WidthSample:
-    """One fixed string used to measure automatic tile width. Never a live value."""
+    """One fixed string used to measure automatic tile width. Never a live value.
+
+    Roles: ``process``, ``title`` (GPU name), ``fps`` (a big number), ``unit`` (text
+    beside a big number), ``frame_label`` / ``frame_value`` (rows in the frame
+    column) and ``sensor_label`` / ``sensor_value`` (sensor rows).
+    """
 
     text: str
-    role: str  # "process", "fps", "value" or "label"
+    role: str
 
 
 def auto_width_samples(style: OverlayStyle) -> tuple[WidthSample, ...]:
     """Fixed German samples for the widest text of each role. Only ``style`` is read.
 
     There is no live-value argument: the current FPS cannot change the result.
-    Decimal comma, not a point. ``show_units`` chooses ``"888 FPS"`` or ``"888"``,
-    ``"88,8 / 88,8 GB"`` or ``"88,8 / 88,8"``, and ``"888/min"`` or ``"888"``.
-    ``"ausgeglichen"`` is always included. The label sample is ``"PC-Latenz"``
-    when labels are long, ``"Latenz"`` when they are short, and absent when the
-    label style is none.
+    ``show_units`` and ``label_style`` decide which texts are drawn at all. Labels
+    follow ``label_for``; with ``LabelStyle.NONE`` there is no label sample, and the
+    FPS as a row carries its unit in the value (``"888 FPS"``).
     """
     units = style.show_units
-    samples = [
-        WidthSample("88888888.exe", "process"),
-        WidthSample("888 FPS" if units else "888", "fps"),
-        WidthSample("88,8 / 88,8 GB" if units else "88,8 / 88,8", "value"),
-        WidthSample("ausgeglichen", "value"),
-        WidthSample("888/min" if units else "888", "value"),
+    labels = style.label_style
+    values = value_samples(units)
+    samples: list[WidthSample] = [
+        WidthSample(PROCESS_SAMPLE, "process"),
+        WidthSample(GPU_NAME_SAMPLE, "title"),
+        WidthSample(values["fps"], "fps"),
     ]
-    label = _LABEL_SAMPLES.get(style.label_style)
-    if label is not None:
-        samples.append(WidthSample(label, "label"))
-    return tuple(samples)
+    if units:
+        samples.append(WidthSample("FPS", "unit"))
+    samples.extend(WidthSample(label_for(key, labels), "unit") for key in _BIG_ROW_KEYS)
+    frame_labels = (*_FRAME_KEYS, *_EXTRA_FRAME_LABELS)
+    samples.extend(WidthSample(label_for(key, labels), "frame_label") for key in frame_labels)
+    samples.extend(WidthSample(values[key], "frame_value") for key in _FRAME_KEYS)
+    if units and labels == LabelStyle.NONE:
+        samples.append(WidthSample(f"{values['fps']} FPS", "frame_value"))
+    samples.extend(
+        WidthSample(text, "frame_value")
+        for text in (
+            "8:88:88",
+            f"GPU {_unit('100', '%', units)}  CPU {_unit('100', '%', units)}",
+            "in 8 s",
+        )
+    )
+    samples.extend(WidthSample(label_for(key, labels), "sensor_label") for key in _SENSOR_KEYS)
+    samples.extend(WidthSample(values[key], "sensor_value") for key in _SENSOR_KEYS)
+    unique = dict.fromkeys(sample for sample in samples if sample.text)
+    return tuple(unique)
 
 
 def standard_keys(order: Sequence[str], enabled: Mapping[str, bool]) -> tuple[str, ...]:

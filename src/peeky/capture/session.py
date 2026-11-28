@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 
 from loguru import logger
 
@@ -51,7 +52,11 @@ class FrameCapture:
             logger.info("Target pinned to process name {}", pinned_name)
 
     def status(self) -> CaptureStatus:
-        return self._router.status()
+        """Router status plus ``presentmon_lost`` from the PresentMon supervisor."""
+        status = self._router.status()
+        if self._presentmon.gave_up:
+            return replace(status, presentmon_lost=True)
+        return status
 
     @property
     def pinned_name(self) -> str | None:

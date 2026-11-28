@@ -8,7 +8,7 @@ from peeky.dialogs.settings_form import FormValues, int_bounds
 
 
 class HintGroup(QGroupBox):
-    """Master switch, the four kinds, both temperature limits, meme mode, playtime, autostart."""
+    """Master switch, the seven kinds, both temperature limits, meme mode, playtime, autostart."""
 
     def __init__(self) -> None:
         super().__init__("Hinweise")
@@ -19,6 +19,13 @@ class HintGroup(QGroupBox):
         self.temp = QCheckBox("Temperatur")
         self.throttle = QCheckBox("Throttling")
         self.playtime = QCheckBox("Spielzeit-Erinnerung")
+        self.vsync = QCheckBox("VSync ist an")
+        self.vsync.setToolTip("Die FPS kleben an der Bildwiederholrate des Monitors.")
+        self.fullscreen = QCheckBox("Exklusives Vollbild")
+        self.fullscreen.setToolTip(
+            "Vermutung aus dem Present-Modus. Dort ist das Overlay unsichtbar."
+        )
+        self.presentmon = QCheckBox("PresentMon läuft nicht mehr")
         self.meme = QCheckBox("Meme-Modus")
         self.autostart = QCheckBox("Mit Windows starten")
         self.autostart.setToolTip(
@@ -37,6 +44,9 @@ class HintGroup(QGroupBox):
         form.addRow(self.throttle)
         form.addRow(self.playtime)
         form.addRow("Spielzeit:", self.minutes)
+        form.addRow(self.vsync)
+        form.addRow(self.fullscreen)
+        form.addRow(self.presentmon)
         form.addRow(self.meme)
         form.addRow(self.autostart)
 
@@ -46,6 +56,9 @@ class HintGroup(QGroupBox):
         self.temp.setChecked(form.hint_temp)
         self.throttle.setChecked(form.hint_throttle)
         self.playtime.setChecked(form.hint_playtime)
+        self.vsync.setChecked(form.hint_vsync)
+        self.fullscreen.setChecked(form.hint_fullscreen)
+        self.presentmon.setChecked(form.hint_presentmon)
         self.meme.setChecked(form.meme_mode)
         self.autostart.setChecked(form.autostart)
         self.gpu_temp.setValue(form.gpu_temp_limit_c)
@@ -59,6 +72,9 @@ class HintGroup(QGroupBox):
             "hint_temp": self.temp.isChecked(),
             "hint_throttle": self.throttle.isChecked(),
             "hint_playtime": self.playtime.isChecked(),
+            "hint_vsync": self.vsync.isChecked(),
+            "hint_fullscreen": self.fullscreen.isChecked(),
+            "hint_presentmon": self.presentmon.isChecked(),
             "meme_mode": self.meme.isChecked(),
             "autostart": self.autostart.isChecked(),
             "gpu_temp_limit_c": self.gpu_temp.value(),

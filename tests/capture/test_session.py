@@ -78,9 +78,11 @@ def test_missing_presentmon_keeps_watcher_running(tmp_path: Path) -> None:
         foreground=lambda: ForegroundProcess(4242, "Game.exe"),
         foreground_interval_s=0.01,
     )
+    assert capture.status().presentmon_lost is False  # not started yet
     try:
         capture.start()
         wait_until(lambda: capture.status().target_name == "Game.exe")
+        assert capture.status().presentmon_lost is True
     finally:
         capture.stop()
         logger.remove(handler)

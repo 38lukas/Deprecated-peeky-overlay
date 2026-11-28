@@ -120,6 +120,38 @@ def builtin_themes() -> tuple[tuple[str, OverlayStyle], ...]:
     return _BUILTIN
 
 
+UserThemes = Sequence[tuple[str, OverlayStyle]]
+
+
+def find_theme(name: str, user_themes: UserThemes = ()) -> OverlayStyle | None:
+    """The look named ``name``: a built-in theme first, then a user theme. ``None`` if unknown.
+
+    The one place that turns a theme name into a style (hotkey, game profiles). The caller
+    reads the user themes (``theme_store.list_user_themes``); this function opens no file.
+    """
+    style = _BY_NAME.get(name)
+    if style is not None:
+        return style
+    for user_name, user_style in user_themes:
+        if user_name == name:
+            return user_style
+    return None
+
+
+def theme_names(user_themes: UserThemes = ()) -> tuple[str, ...]:
+    """Built-in names, then user names that are not taken yet. ``find_theme`` finds each."""
+    names = list(BUILTIN_THEME_NAMES)
+    for name, _style in user_themes:
+        if name not in names:
+            names.append(name)
+    return tuple(names)
+
+
+def numbered_theme_name(name: str, number: int) -> str:
+    """``name`` for ``number`` 1, else ``"name (number)"``: the collision rule of M8.6."""
+    return name if number <= 1 else f"{name} ({number})"
+
+
 def font_warning(family: str, installed: Iterable[str]) -> str | None:
     """German hint when ``family`` is not installed, or ``None`` when it is.
 

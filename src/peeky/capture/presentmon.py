@@ -106,18 +106,23 @@ class PresentMonProcess:
         self._thread: threading.Thread | None = None
         self._callback_errors = 0
         self.starts = 0  # how often a PresentMon process was launched
+        # True once PresentMon is missing, gave up after its restart or the reader crashed:
+        # no more frames until the next ``start`` (M7.1 hint "PresentMon läuft nicht mehr").
+        self.gave_up = False
 
     def start(self) -> bool:
         """Start the reader thread. ``False`` (and a log error) if PresentMon.exe is missing."""
         if self._thread is not None and self._thread.is_alive():
             return True
         if not Path(self._command[0]).is_file():
+            self.gave_up = True
             logger.error(
                 "PresentMon not found at {}; FPS stay empty. Run scripts/fetch_vendor.ps1",
                 self._command[0],
             )
             return False
         self._stop.clear()
+        self.gave_up = False
         self._thread = threading.Thread(target=self._run, name="peeky-presentmon", daemon=True)
         self._thread.start()
         return True
@@ -177,6 +182,7 @@ class PresentMonProcess:
         try:
             self._supervise()
         except Exception:  # noqa: BLE001 - would otherwise vanish without a log entry
+            self.gave_up = True
             logger.exception("PresentMon reader thread crashed; FPS stay empty")
 
     def _supervise(self) -> None:
@@ -190,6 +196,7 @@ class PresentMonProcess:
                 failures = 0
             failures += 1
             if failures > 1:
+                self.gave_up = True
                 logger.error(
                     "PresentMon exited again (code {}); giving up, FPS stay empty", exit_code
                 )

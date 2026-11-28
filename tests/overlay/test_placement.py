@@ -1,7 +1,7 @@
 import pytest
 
 from peeky.display import PixelRect
-from peeky.overlay.placement import free_position_from, tile_position
+from peeky.overlay.placement import fit_tile_size, free_position_from, tile_position
 from peeky.settings import Corner, FreePosition
 
 SCREEN = PixelRect(0, 0, 1920, 1080)
@@ -78,3 +78,17 @@ def test_round_trip(point: tuple[int, int]) -> None:
 def test_right_edge_stays_right_edge_after_resize() -> None:
     free = free_position_from(SCREEN, TILE, 1640, 100)
     assert tile_position(SCREEN, (560, 300), Corner.TOP_LEFT, 0, free)[0] == 1920 - 560
+
+
+def test_fitted_wide_bar_stays_fully_on_the_screen() -> None:
+    screen = PixelRect(1920, 0, 1920, 1080)
+    bar = fit_tile_size(screen, (3200, 40))
+    assert bar == (1920, 40)
+    for corner in Corner:
+        x, y = tile_position(screen, bar, corner, 80)
+        assert screen.x <= x and x + bar[0] <= screen.x + screen.w
+        assert screen.y <= y and y + bar[1] <= screen.y + screen.h
+
+
+def test_fit_keeps_a_tile_that_already_fits() -> None:
+    assert fit_tile_size(PixelRect(0, 0, 1920, 1080), (280, 300)) == (280, 300)

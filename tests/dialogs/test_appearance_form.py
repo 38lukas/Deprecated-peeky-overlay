@@ -102,3 +102,97 @@ def test_every_style_field_is_in_exactly_one_group() -> None:
     grouped = [name for names in APPEARANCE_GROUPS.values() for name in names]
     assert len(grouped) == len(set(grouped))
     assert set(grouped) == set(OverlayStyle.model_fields)
+
+
+def test_edited_style_turns_combo_strings_into_enums() -> None:
+    from peeky.dialogs.appearance_form import edited_style
+    from peeky.settings.style import BackgroundShape, WidthMode
+
+    style = edited_style(OverlayStyle(), {"width_mode": "fixed", "background_shape": "tile"})
+    assert style.width_mode is WidthMode.FIXED
+    assert style.background_shape is BackgroundShape.TILE
+
+
+def test_settings_revalidate_a_style_built_without_validation() -> None:
+    from peeky.settings.style import WidthMode
+
+    raw = OverlayStyle().model_copy(update={"width_mode": "fixed"})
+    settings = Settings.model_validate({**Settings().model_dump(), "style": raw})
+    assert settings.style.width_mode is WidthMode.FIXED
+
+
+def test_point_size_half_steps_survive_the_model() -> None:
+    from peeky.dialogs.appearance_form import POINT_FIELDS, edited_style
+
+    style = edited_style(OverlayStyle(), dict.fromkeys(POINT_FIELDS, 10.5))
+    assert all(getattr(style, name) == 10.5 for name in POINT_FIELDS)
+
+
+def test_default_thresholds_have_no_conflict() -> None:
+    from peeky.dialogs.appearance_form import threshold_conflicts
+
+    assert threshold_conflicts(OverlayStyle(), 83, 90) == ()
+
+
+def test_threshold_conflicts_name_each_pair_in_german() -> None:
+    from peeky.dialogs.appearance_form import threshold_conflicts
+
+    style = OverlayStyle(
+        fps_bad=60,
+        fps_warn=60,
+        low_bad_ratio=0.8,
+        low_warn_ratio=0.75,
+        stutter_warn=10,
+        stutter_bad=10,
+        gpu_temp_warn_c=85,
+        cpu_temp_warn_c=95,
+    )
+    hints = threshold_conflicts(style, 83, 90)
+    assert len(hints) == 5
+    assert hints[0].startswith("FPS: Gelb erscheint nie, weil Rot (60)")
+    assert hints[1].startswith("1%-Low: Gelb erscheint nie")
+    assert "0,8" in hints[1]
+    assert hints[2].startswith("Stotterer: Gelb erscheint nie")
+    assert hints[3].startswith("GPU-Temperatur: Gelb erscheint nie")
+    assert "83 °C" in hints[3]
+    assert hints[4].startswith("CPU-Temperatur: Gelb erscheint nie")
+    # A warn limit below red is fine again; the red limit comes from "Hinweise".
+    assert threshold_conflicts(style.model_copy(update={"gpu_temp_warn_c": 80}), 83, 96)[3:] == ()
+
+
+def test_threshold_conflicts_skip_disabled_pairs_and_use_relative_fps() -> None:
+    from peeky.dialogs.appearance_form import threshold_conflicts
+
+    off = OverlayStyle(fps_bad=90, fps_warn=60, fps_warn_enabled=False, temp_bad_enabled=False)
+    assert threshold_conflicts(off, 50, 50) == ()
+    relative = OverlayStyle(fps_bad=58, fps_warn=200, fps_relative_to_hz=True)
+    hints = threshold_conflicts(relative, 83, 90)
+    assert len(hints) == 1
+    assert "Gelb (57)" in hints[0]
+    assert threshold_conflicts(relative, 83, 90, refresh_hz=144) == ()
+
+
+def test_inactive_fields_follow_mode_effect_and_border() -> None:
+    from peeky.dialogs.appearance_form import inactive_fields
+    from peeky.settings import TextEffect, WidthMode
+
+    plain = OverlayStyle(width_mode=WidthMode.AUTO, text_effect=TextEffect.NONE, border_px=0)
+    assert inactive_fields(plain) == {"width_px", "outline_px", "shadow_px", "effect", "border"}
+    outline = OverlayStyle(width_mode=WidthMode.FIXED, text_effect=TextEffect.OUTLINE, border_px=2)
+    assert inactive_fields(outline) == {"shadow_px"}
+    shadow = outline.model_copy(update={"text_effect": TextEffect.SHADOW})
+    assert inactive_fields(shadow) == {"outline_px"}
+
+
+def test_accent_note_only_while_fps_levels_paint_the_number() -> None:
+    from peeky.dialogs.appearance_form import accent_note
+    from peeky.settings import ColorTarget
+
+    assert accent_note(OverlayStyle(fps_bad_enabled=False, fps_warn_enabled=False)) is None
+    note = accent_note(OverlayStyle())
+    assert note is not None
+    assert "beide FPS-Farbschwellen aus" in note
+    assert "Stufe" in note
+    row = accent_note(OverlayStyle(color_target=ColorTarget.ROW_BACKGROUND))
+    assert row is not None
+    assert "Textfarbe" in row

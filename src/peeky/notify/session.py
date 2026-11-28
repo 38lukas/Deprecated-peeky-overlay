@@ -15,7 +15,14 @@ from peeky.notify.triggers import ThrottleTracker, low_triggered, temperature_hi
 from peeky.settings import Settings
 
 # First match wins when several conditions are true and nothing is showing.
-_PRIORITY = ("low", "temp", "throttle", "playtime")
+# Acute problems first (frame drops, heat, throttling), then states that last and
+# would fire again anyway after 30 s: PresentMon lost (no FPS at all), exclusive
+# fullscreen (overlay invisible), VSync (only a cap). Playtime is last: it shows once
+# per stint and simply waits for a free slot.
+# The fullscreen bubble is shown like any other: when the guess is right the overlay
+# is invisible and the bubble costs nothing; when the heuristic is wrong (or the game
+# switches to a window) the user can read it. The log line comes from the overlay.
+PRIORITY = ("low", "temp", "throttle", "presentmon", "fullscreen", "vsync", "playtime")
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +37,10 @@ class HintSample:
     cpu_temp_c: float | None = None
     gpu_load_percent: float | None = None
     gpu_clock_mhz: float | None = None
+    # M9.3 / M9.4 / M7.1: decided by the overlay at most once per second.
+    vsync: bool = False
+    exclusive_fullscreen: bool = False
+    presentmon_lost: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,8 +103,11 @@ class HintSession:
             "temp": hot,
             "throttle": throttling,
             "playtime": self._playtime.due(now, settings.playtime_minutes, "playtime" in enabled),
+            "vsync": sample.vsync,
+            "fullscreen": sample.exclusive_fullscreen,
+            "presentmon": sample.presentmon_lost,
         }
-        return [kind for kind in _PRIORITY if kind in enabled and wanted[kind]]
+        return [kind for kind in PRIORITY if kind in enabled and wanted[kind]]
 
     def _render(self, kind: str, sample: HintSample, settings: Settings) -> str:
         temp_c: float | None = None
@@ -127,5 +141,8 @@ def _enabled(settings: Settings) -> frozenset[str]:
         "temp": settings.hint_temp,
         "throttle": settings.hint_throttle,
         "playtime": settings.hint_playtime,
+        "vsync": settings.hint_vsync,
+        "fullscreen": settings.hint_fullscreen,
+        "presentmon": settings.hint_presentmon,
     }
     return frozenset(kind for kind, on in flags.items() if on)

@@ -3,6 +3,8 @@
 The cooldown starts when the bubble appears, not when the condition first becomes
 true. While a bubble is open, nothing else starts. ``low``, ``temp`` and ``throttle``
 may show again 30 s after they appeared, for as long as the condition holds.
+Lasting states (``presentmon``, ``fullscreen``, ``vsync``) show once; they show again
+only after the condition was false or the target changed.
 ``playtime`` shows once per target stint: a name change (including to ``None``)
 allows it again, staying over the limit does not.
 """
@@ -13,6 +15,7 @@ from collections.abc import Collection, Sequence
 
 VISIBLE_S = 4.0
 COOLDOWN_S = 30.0
+STATE_KINDS = frozenset({"presentmon", "fullscreen", "vsync"})
 
 
 class HintGate:
@@ -24,6 +27,7 @@ class HintGate:
         self._last_shown: dict[str, float] = {}
         self._target: str | None = None
         self._playtime_used = False
+        self._states_used: set[str] = set()
 
     @property
     def opened_at(self) -> float | None:
@@ -48,6 +52,9 @@ class HintGate:
         if target != self._target:
             self._target = target
             self._playtime_used = False
+            self._states_used.clear()
+        # A lasting state that is over may show again the next time it starts.
+        self._states_used.intersection_update(kinds)
         self._close_if_expired(now)
         if enabled is not None and self._visible is not None and self._visible not in enabled:
             self._visible = None
@@ -65,6 +72,8 @@ class HintGate:
             self._last_shown[kind] = now
             if kind == "playtime":
                 self._playtime_used = True
+            if kind in STATE_KINDS:
+                self._states_used.add(kind)
             return kind
         return None
 
@@ -78,5 +87,7 @@ class HintGate:
     def _may_open(self, kind: str, now: float, target: str | None) -> bool:
         if kind == "playtime":
             return target is not None and not self._playtime_used
+        if kind in STATE_KINDS:
+            return kind not in self._states_used
         last = self._last_shown.get(kind)
         return last is None or now - last >= COOLDOWN_S

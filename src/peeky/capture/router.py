@@ -47,6 +47,8 @@ class CaptureStatus:
     generation: int = 0  # +1 on every ring clear (new target, new swap chain, restart)
     # Window handle of the target, once one of its windows was in the foreground (M4.5).
     target_hwnd: int | None = None
+    # PresentMon is missing or gave up after its restart: no frames will come (M7.1).
+    presentmon_lost: bool = False
 
 
 class FrameRouter:

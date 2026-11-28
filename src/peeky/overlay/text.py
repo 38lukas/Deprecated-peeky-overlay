@@ -35,9 +35,9 @@ _SHORT_LABELS: dict[str, str] = {
 
 def caption(key: str, long: str, label_style: LabelStyle = LabelStyle.LONG) -> str:
     """Row caption. ``none`` is empty, ``short`` uses the map, ``long`` is ``long``."""
-    if label_style is LabelStyle.NONE:
+    if label_style == LabelStyle.NONE:
         return ""
-    if label_style is LabelStyle.SHORT:
+    if label_style == LabelStyle.SHORT:
         return _SHORT_LABELS.get(key, long)
     return long
 

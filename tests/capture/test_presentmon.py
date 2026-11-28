@@ -96,7 +96,9 @@ def test_unexpected_exit_restarts_once_then_gives_up(tmp_path: Path, logs: list[
     counter = tmp_path / "starts.txt"
     pm = fake("denied", Collector(), str(counter))
     pm.start()
+    assert pm.gave_up is False
     wait_until(lambda: any("giving up" in m for m in logs))
+    assert pm.gave_up is True  # M7.1: hint "PresentMon läuft nicht mehr"
     pm.stop()
     assert counter.read_text().count("start") == 2
     assert any("access denied" in m for m in logs)  # stderr goes to the log
@@ -108,6 +110,7 @@ def test_stable_run_allows_another_restart(tmp_path: Path, logs: list[str]) -> N
     pm = fake("denied", Collector(), str(counter), stable_run_s=0.0)  # every run counts as stable
     pm.start()
     wait_until(lambda: counter.exists() and counter.read_text().count("start") >= 4)
+    assert pm.gave_up is False
     pm.stop()
     assert not any("giving up" in m for m in logs)
 
@@ -115,6 +118,7 @@ def test_stable_run_allows_another_restart(tmp_path: Path, logs: list[str]) -> N
 def test_missing_exe_logs_error_and_does_not_start(tmp_path: Path, logs: list[str]) -> None:
     pm = PresentMonProcess(Collector(), exe=tmp_path / "PresentMon.exe")
     assert pm.start() is False
+    assert pm.gave_up is True
     assert any("PresentMon not found" in m for m in logs)
     pm.stop()  # safe without a running thread
 

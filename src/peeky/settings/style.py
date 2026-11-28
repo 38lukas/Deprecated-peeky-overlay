@@ -186,7 +186,9 @@ class OverlayStyle(BaseModel):
     Red GPU and CPU limits stay on ``Settings`` and are not repeated here.
     """
 
-    model_config = ConfigDict(extra="ignore", frozen=True)
+    # A style handed in as an instance is checked again, so a ``str`` from a combo box
+    # becomes its enum before it reaches the tile (the tile compares enums with ``is``).
+    model_config = ConfigDict(extra="ignore", frozen=True, revalidate_instances="always")
 
     background: str = "#14161CDC"
     border: str = "#00000000"

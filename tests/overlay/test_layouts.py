@@ -113,7 +113,7 @@ def test_compact_ignores_metric_order() -> None:
 
 def test_bar_is_one_line_and_the_graph_is_a_sparkline() -> None:
     content = tile_content(TEXT, layout_plan(Layout.BAR, ALL))
-    assert content.bar and content.process == "Game.exe"
+    assert content.bar and content.process is None
     assert content.graph
     assert content.order[0] == "fps"
     assert "graph" in content.order
@@ -125,7 +125,7 @@ def test_bar_omits_an_unchecked_fps() -> None:
     content = tile_content(TEXT, layout_plan(Layout.BAR, MetricToggles(fps=False)))
     assert content.bar and content.fps is None
     assert "fps" not in content.order
-    assert content.process == "Game.exe"
+    assert content.process is None
 
 
 def test_metrics_scale() -> None:

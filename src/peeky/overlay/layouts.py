@@ -12,11 +12,12 @@ Layouts:
   ``standard_keys``.
 * **Benchmark**: process name and three big numbers: FPS, 1%-Low, 0,1%-Low. No graph and
   no sensor rows, so the numbers stay readable on recordings and from a distance.
-* **Leiste**: the same checked, ordered ids as Standard, drawn in one line. The graph
-  toggle is a sparkline, not a text row.
+* **Leiste**: the same checked, ordered ids as Standard, drawn in one line, with no
+  process name. The graph toggle is a sparkline on the right, not a text row.
 
 The checkboxes filter "Standard" and "Leiste". The other layouts are fixed presets and
-ignore ``order``. The process name has no checkbox: it stays first and is not an id.
+ignore ``order``. The process name has no checkbox: it stays first (not in "Leiste") and
+is not an id.
 """
 
 from __future__ import annotations
@@ -71,14 +72,17 @@ def layout_plan(
         case Layout.BENCHMARK:
             return LayoutPlan(big=True, big_rows=("low_1", "low_01"))
         case Layout.BAR:
-            return _checked_plan(toggles, order, bar=True)
+            return _checked_plan(toggles, order, bar=True, process=False)
         case _:
             return _checked_plan(toggles, order, bar=False)
 
 
-def _checked_plan(toggles: MetricToggles, order: Sequence[str], *, bar: bool) -> LayoutPlan:
+def _checked_plan(
+    toggles: MetricToggles, order: Sequence[str], *, bar: bool, process: bool = True
+) -> LayoutPlan:
     keys = standard_keys(order, toggles.model_dump())
     return LayoutPlan(
+        process=process,
         fps="fps" in keys,
         graph="graph" in keys,
         frame_rows=tuple(key for key in keys if key in FRAME_ROW_KEYS),
@@ -151,8 +155,11 @@ class TileMetrics:
     padding_x: int
     padding_y: int
     radius: int
+    # Smallest label columns (the M4 look with long labels). The tile widens them to
+    # the measured labels plus ``label_gap`` and drops them when labels are off.
     label_width: int  # sensor rows ("VRAM")
     frame_label_width: int  # "0,1%-Low", "Stotterer", "PC-Latenz", "GPU-Temp"
+    label_gap: int  # least space between a measured label and its value
     graph_height: int
     row_gap: int
     section_gap: int
@@ -174,6 +181,7 @@ _BASE = TileMetrics(
     radius=10,
     label_width=52,
     frame_label_width=76,
+    label_gap=4,
     graph_height=52,
     row_gap=2,
     section_gap=8,
@@ -223,6 +231,7 @@ def tile_metrics(scale_percent: int = 100) -> TileMetrics:
         radius=scaled(_BASE.radius, scale_percent),
         label_width=scaled(_BASE.label_width, scale_percent),
         frame_label_width=scaled(_BASE.frame_label_width, scale_percent),
+        label_gap=scaled(_BASE.label_gap, scale_percent),
         graph_height=scaled(_BASE.graph_height, scale_percent),
         row_gap=scaled(_BASE.row_gap, scale_percent),
         section_gap=scaled(_BASE.section_gap, scale_percent),

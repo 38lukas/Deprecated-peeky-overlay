@@ -44,23 +44,22 @@ Jedes Modul ist ein Ordner unter `src/peeky/`. Tests spiegeln den Baum: `src/pee
 ```
 src/peeky/
   app/          main.py · logs.py · paths.py · controller.py · autostart.py
-  metrics/      snapshot.py · frames.py · ring.py · fps.py · lows.py · stutter.py · bound.py · latency.py · summary.py · findings.py
+  metrics/      snapshot.py · frames.py · ring.py · fps.py · lows.py · stutter.py · bound.py · latency.py · summary.py · findings.py · vsync.py · present_mode.py · display_watch.py
   sensors/      system.py · lhm.py · thread.py
-  overlay/      text.py · window.py · tile.py · frame_state.py · graph.py · layouts.py · placement.py · bubble.py
+  overlay/      text.py · window.py · tile.py · frame_state.py · graph.py · layouts.py · placement.py · bubble.py · render_cache.py · outline.py
   capture/      parser.py · presentmon.py · target.py · router.py · session.py
   settings/     model.py · store.py · profiles.py
   hotkeys/      keys.py · manager.py
   tray/         icon.py · tray.py · about.py
-  dialogs/      settings.py · settings_form.py · hints.py · sessions.py · session_data.py · session_graph.py
+  dialogs/      settings.py · settings_form.py · hints.py · sessions.py · session_data.py · session_graph.py · display_check.py · display_check_data.py
   recording/    database.py · writer.py · benchmark.py · samples.py · export.py
   notify/       triggers.py · gate.py · texts.py · playtime.py · session.py
-  display/      screens.py · monitor.py
+  display/      screens.py · monitor.py · rates.py · refresh.py · styles.py · borderless.py
 ```
 
 Geplant, anlegen erst mit Inhalt:
 
 - M8: `settings/style.py`, `themes.py`, `theme_store.py`; `overlay/style.py`, `thresholds.py`, `contrast.py`, `sample.py`, `render_cache.py`; `dialogs/appearance.py`, `appearance_form.py`, `preview.py`
-- M9: `metrics/vsync.py`, `dialogs/display_check.py`, Hz und Randlos unter `display/`
 
 | Ort | Inhalt |
 |---|---|
@@ -71,9 +70,9 @@ Geplant, anlegen erst mit Inhalt:
 | `capture/` | PresentMon, Parser, Ziel. Rein: `target.py`. |
 | `settings/` | pydantic, feldweise Reparatur, atomares Speichern. |
 | `hotkeys/` | Rein: `keys.py`. `RegisterHotKey` auf verstecktem `HotkeyWindow`. |
-| `dialogs/` | Rein: `settings_form.py`, `session_data.py`, ab M8 `appearance_form.py`. |
+| `dialogs/` | Rein: `settings_form.py`, `session_data.py`, ab M8 `appearance_form.py`, ab M9 `display_check_data.py`. |
 | `recording/` | SQLite, Queue, Benchmark, CSV. |
-| `display/` | Rein: `screens.py`. Win32: `monitor.py`. |
+| `display/` | Rein: `screens.py`, `rates.py`, `styles.py`. Win32: `monitor.py`, `refresh.py`, `borderless.py`. |
 
 Regeln für jede Aufgabe:
 
@@ -199,6 +198,7 @@ Gespeichert wird immer der vollständige Stil, dazu `theme_name` nur als Anzeige
 - [ ] M8.5 Anordnung. Reihenfolge als Liste von Kennzahl-IDs, im Dialog hoch und runter. Unbekannte IDs weg, fehlende hinten an. Wirkt im Layout „Standard“ wie die Häkchen aus M4. Die anderen Layouts behalten ihre Kennzahlen und übernehmen Farben, Schrift und Hintergrund.
   - Layout „Leiste“: angehakte Kennzahlen in einer Zeile (`144 FPS · 1% 98 · GPU 71 °C · CPU 45 %`), optional eine Sparkline rechts. `layouts.py` und `placement.py` erweitern.
   - Breite automatisch oder fest in px. Automatisch misst den breitesten möglichen Wert („888“, „88,8 GB“), nicht den aktuellen.
+  - Abweichung: Die „Leiste“ rechnet ihre Breite immer automatisch, `width_mode` und `width_px` gelten für sie nicht. Sie wird nie breiter als der Monitor, dann endet sie mit „…“. Der Dialog sagt das als Tooltip an der Kachelbreite.
   - FPS „groß oben“ oder „als normale Zeile“.
   - Graph: Höhe 24–120 px, Stil „Linie“, „Balken“ oder „Gefüllt“, Referenzlinie ein/aus, Stotter-Markierungen ein/aus.
 - [ ] M8.6 Themes. `settings/themes.py` rein, `settings/theme_store.py` für Dateien. Eingebaut und gültig: „Peeky“ (Look nach M4, Vorgabe), „Minimal“ (kein Hintergrund, weißer Text, schwarze Kontur), „Hell“ (heller Hintergrund, dunkle Schrift), „Hoher Kontrast“ (schwarz, gelb, weiß, fett, etwas größer), „Farbenblind“ (Okabe-Ito: blau, orange, violett), „Terminal“ (grün, Festbreite, schwarz), „Neon“ (dunkles Violett, Cyan, Magenta).
@@ -212,7 +212,11 @@ Gespeichert wird immer der vollständige Stil, dazu `theme_name` nur als Anzeige
   - „Zurücksetzen“ je Gruppe und „Alles auf Theme zurücksetzen“.
   - Sind die Klicks nicht durchgelassen, ändert Strg+Mausrad über der Kachel die Skalierung in 5-%-Schritten, gespeichert 500 ms nach der letzten Drehung.
 - [ ] M8.8 Setzt M7.3 voraus. Ein Profil kann ein Theme wählen. Ohne Angabe gilt der allgemeine Stil. Beim Wechsel nur neu zeichnen.
+  - `GameProfile.theme` (Name oder `None`). Name → Stil an einer Stelle: `themes.find_theme` (eingebaut vor Nutzer-Theme), auch für Strg+Umschalt+F6. Unbekanntes Theme: allgemeiner Stil, einmal je Name geloggt.
+  - „Profil für dieses Spiel speichern“ speichert das gezeigte Theme nur, wenn `theme_name` kein „(geändert)“ trägt und der Stil vom allgemeinen abweicht. Sonst `None`, damit das Profil späteren Änderungen am allgemeinen Stil folgt.
 - [ ] M8.9 `overlay/render_cache.py`: Hintergrund, Rahmen, Beschriftungen und Graph-Raster einmal in ein `QPixmap`. Schlüssel: Stil, Layout, Skalierung, devicePixelRatio, Größe. Pro Tick nur Werte und Graph darüber. Konturpfade je Text in einem LRU mit 256 Einträgen. Bei Monitorwechsel den Zwischenspeicher verwerfen. `paintEvent` mit `time.perf_counter` messen, alle 10 s Mittel und Maximum als Debug-Log. Ziel: typisch ≤ 1 ms, höchstens 3 ms bei 200 % auf 4K mit Kontur, Je-Zeile-Hintergrund und gefülltem Graph. `scripts/bench_paint.py` zeichnet 1000 Bilder offscreen und gibt die Zeiten aus. Das Skript ist kein pytest.
+  - Abweichung: Der Schlüssel ist die Liste der statischen Zeichenschritte selbst (`TileStyle.static_ops`). Beschriftungen sind nur bei Färbung „nur der Wert“ statisch, eine Referenzlinie nur, solange sie nicht wandert. Auch ungecacht zeichnet `TileStyle.paint` erst alles Statische, dann die Werte; so sind beide Wege pixelgleich.
+  - Abweichung: Konturpfade zu streichen kostet mit echten Schriften etwa 1 ms je Zeile. Die Kontur kommt deshalb aus Bildern (`overlay/outline.py`: Glyphen-LRU 1024, Text-LRU 256), gegenüber einem Strich über die ganze Zeile weichen einzelne Kantenpixel um wenige Stufen ab. Graph-Linie und Füllung gehen je Farbabschnitt in einem Aufruf. `bench_paint.py` nutzt die Windows-Plattform, weil „offscreen“ nur Kästchen-Glyphen hat.
 
 Nicht Teil von M8: Hintergrund-Unschärfe, Bilder oder GIFs als Hintergrund, frei auf dem Bildschirm verteilte Einzelzeilen.
 

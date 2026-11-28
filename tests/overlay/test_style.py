@@ -7,8 +7,10 @@ import pytest
 from peeky.overlay.style import (
     WidthSample,
     auto_width_samples,
+    label_for,
     resolve_style,
     standard_keys,
+    value_samples,
 )
 from peeky.settings import (
     COLOR_FIELDS,
@@ -128,48 +130,70 @@ def test_choices_pass_through_and_auto_width_is_unmeasured() -> None:
     assert resolved.width == 0
 
 
+def _texts(samples: tuple[WidthSample, ...], role: str) -> list[str]:
+    return [sample.text for sample in samples if sample.role == role]
+
+
 def test_auto_width_samples_are_fixed_german_texts() -> None:
     assert list(inspect.signature(auto_width_samples).parameters) == ["style"]
     style = OverlayStyle()
     samples = auto_width_samples(style)
     assert samples == auto_width_samples(style)
-    assert samples == (
-        WidthSample("88888888.exe", "process"),
-        WidthSample("888 FPS", "fps"),
-        WidthSample("88,8 / 88,8 GB", "value"),
-        WidthSample("ausgeglichen", "value"),
-        WidthSample("888/min", "value"),
-        WidthSample("PC-Latenz", "label"),
-    )
+    assert _texts(samples, "process") == ["88888888.exe"]
+    assert _texts(samples, "fps") == ["888"]
+    assert "FPS" in _texts(samples, "unit")
+    assert "100 %  100 °C  8888 MHz" in _texts(samples, "sensor_value")
+    assert "100 %  100 °C" in _texts(samples, "sensor_value")
+    assert "88,8 / 88,8 GB" in _texts(samples, "sensor_value")
+    assert {"888/min", "ausgeglichen", "888 ms", "100 °C"} <= set(_texts(samples, "frame_value"))
+    assert "PC-Latenz" in _texts(samples, "frame_label")
+    assert "0,1%-Low" in _texts(samples, "frame_label")
+    assert "VRAM" in _texts(samples, "sensor_label")
+    assert _texts(samples, "title")
     texts = " ".join(sample.text for sample in samples)
-    assert "888" in texts
     assert "88,8" in texts
     assert "88.8" not in texts
+    assert len(set(samples)) == len(samples)
 
 
 def test_show_units_false_drops_fps_and_gb() -> None:
     samples = auto_width_samples(OverlayStyle(show_units=False))
-    assert samples == (
-        WidthSample("88888888.exe", "process"),
-        WidthSample("888", "fps"),
-        WidthSample("88,8 / 88,8", "value"),
-        WidthSample("ausgeglichen", "value"),
-        WidthSample("888", "value"),
-        WidthSample("PC-Latenz", "label"),
-    )
-    texts = " ".join(sample.text for sample in samples)
-    assert "FPS" not in texts
-    assert "GB" not in texts
-    assert "888" in texts
-    assert "88,8" in texts
+    assert "FPS" not in _texts(samples, "unit")
+    assert "100  100  8888" in _texts(samples, "sensor_value")
+    assert "88,8 / 88,8" in _texts(samples, "sensor_value")
+    values = " ".join(_texts(samples, "frame_value") + _texts(samples, "sensor_value"))
+    assert "GB" not in values
+    assert "MHz" not in values
+    assert "°C" not in values
+    assert "/min" not in values
 
 
 def test_label_sample_follows_label_style() -> None:
     short = auto_width_samples(OverlayStyle(label_style=LabelStyle.SHORT))
-    assert WidthSample("Latenz", "label") in short
-    assert all(sample.text != "PC-Latenz" for sample in short)
+    assert "Latenz" in _texts(short, "frame_label")
+    assert "PC-Latenz" not in _texts(short, "frame_label")
     none = auto_width_samples(OverlayStyle(label_style=LabelStyle.NONE))
-    assert all(sample.role != "label" for sample in none)
+    assert not _texts(none, "frame_label")
+    assert not _texts(none, "sensor_label")
+    assert _texts(none, "unit") == ["FPS"]
+    assert "888 FPS" in _texts(none, "frame_value")
+
+
+def test_value_samples_cover_every_metric_and_ignore_live_values() -> None:
+    assert list(inspect.signature(value_samples).parameters) == ["show_units"]
+    with_units = value_samples(True)
+    assert set(METRIC_IDS) - {"graph"} <= set(with_units)
+    assert with_units["fps"] == "888"
+    assert with_units["vram"] == "88,8 / 88,8 GB"
+    assert with_units["gpu"] == "100 %  100 °C  8888 MHz"
+    assert value_samples(False)["vram"] == "88,8 / 88,8"
+
+
+def test_label_for_matches_the_text_module() -> None:
+    assert label_for("pc_latency", LabelStyle.LONG) == "PC-Latenz"
+    assert label_for("pc_latency", LabelStyle.SHORT) == "Latenz"
+    assert label_for("low_01", LabelStyle.NONE) == ""
+    assert label_for("gpu_max", LabelStyle.SHORT) == "GPU max"
 
 
 def test_standard_keys_orders_named_then_canonical() -> None:

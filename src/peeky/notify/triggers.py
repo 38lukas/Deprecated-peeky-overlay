@@ -1,7 +1,9 @@
 """When a hint is true (M7.1). Pure: no Qt, no processes, no Windows.
 
-VSync, a lost PresentMon stream and "overlay probably invisible" are not detected
-here. Their signals arrive with M9; until then those hints do not exist.
+VSync (``metrics.detect_vsync``), "overlay probably invisible" (exclusive fullscreen,
+``metrics.likely_exclusive_fullscreen``) and a lost PresentMon stream
+(``CaptureStatus.presentmon_lost``) are decided elsewhere; ``HintSample`` carries them
+as plain flags (M9.3, M9.4).
 """
 
 from __future__ import annotations

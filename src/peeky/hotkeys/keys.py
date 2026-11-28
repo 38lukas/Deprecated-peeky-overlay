@@ -1,8 +1,9 @@
-"""The hotkey table (M4.2, M5.4). Pure: no Win32, no Qt.
+"""The hotkey table (M4.2, M5.4, M8.6). Pure: no Win32, no Qt.
 
 All hotkeys use Ctrl+Shift. Settings sit on F8, not F12: Windows reserves F12 for the
-debugger. All five keys are active: F9 shows the overlay, F10 toggles click-through,
-F11 starts and stops a recording, F8 opens settings, F7 starts a benchmark.
+debugger. All six keys are active: F9 shows the overlay, F10 toggles click-through,
+F11 starts and stops a recording, F8 opens settings, F7 starts a benchmark, F6 switches
+to the next favorite theme. New keys go at the end so the ids of the others stay.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ MODIFIERS = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
 WM_HOTKEY = 0x0312
 
 # Virtual-key codes F1..F24 are 0x70..0x87.
+VK_F6 = 0x75
 VK_F7 = 0x76
 VK_F8 = 0x77
 VK_F9 = 0x78
@@ -34,6 +36,7 @@ class HotkeyAction(StrEnum):
     OPEN_SETTINGS = "open_settings"
     RECORD = "record"
     BENCHMARK = "benchmark"
+    NEXT_THEME = "next_theme"
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +64,7 @@ HOTKEYS: tuple[Hotkey, ...] = (
     Hotkey(HotkeyAction.RECORD, VK_F11, "Aufnahme starten/stoppen"),
     Hotkey(HotkeyAction.OPEN_SETTINGS, VK_F8, "Einstellungen"),
     Hotkey(HotkeyAction.BENCHMARK, VK_F7, "Benchmark starten"),
+    Hotkey(HotkeyAction.NEXT_THEME, VK_F6, "Nächstes Lieblings-Theme"),
 )
 
 ACTIVE_HOTKEYS: tuple[Hotkey, ...] = tuple(h for h in HOTKEYS if h.active)

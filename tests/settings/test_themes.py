@@ -13,6 +13,7 @@ from peeky.settings import (
     builtin_theme,
     builtin_themes,
     export_theme,
+    find_theme,
     font_warning,
     import_theme,
     list_user_themes,
@@ -22,6 +23,7 @@ from peeky.settings import (
     theme_display_name,
     theme_file,
     themes_dir,
+    user_theme_path,
 )
 
 _NOT_A_LOOK = {
@@ -203,14 +205,42 @@ def test_font_warning_names_the_missing_family() -> None:
 
 
 def test_save_user_theme_numbers_a_collision(tmp_path: Path) -> None:
-    style = builtin_theme("Minimal")
-    first = save_user_theme(tmp_path, "Minimal", style)
-    second = save_user_theme(tmp_path, "Minimal", style)
-    assert first.name == "Minimal.json"
-    assert second.stem.endswith("(2)")
-    assert import_theme(first)[0] == "Minimal"
-    assert import_theme(second)[0] == "Minimal"
+    style = builtin_theme("Neon")
+    first, first_name = save_user_theme(tmp_path, "Mein", style)
+    second, second_name = save_user_theme(tmp_path, "Mein", style)
+    assert (first.name, first_name) == ("Mein.json", "Mein")
+    assert (second.name, second_name) == ("Mein (2).json", "Mein (2)")
+    # The name in the file matches the file name, so lookups find the second theme.
+    assert import_theme(first)[0] == "Mein"
+    assert import_theme(second)[0] == "Mein (2)"
     assert import_theme(second)[1] == style
+    assert find_theme("Mein (2)", list_user_themes(tmp_path)) == style
+
+
+def test_save_user_theme_never_takes_a_builtin_name(tmp_path: Path) -> None:
+    style = OverlayStyle(text="#FF0000FF")
+    path, name = save_user_theme(tmp_path, "Minimal", style)
+    assert (path.name, name) == ("Minimal (2).json", "Minimal (2)")
+    # Overwrite is refused for a built-in name too.
+    path, name = save_user_theme(tmp_path, "minimal", style, overwrite=True)
+    assert name == "minimal (3)"
+    assert find_theme("Minimal") == builtin_theme("Minimal")
+    assert find_theme("Minimal (2)", list_user_themes(tmp_path)) == style
+
+
+def test_save_user_theme_overwrite_replaces_the_file_of_that_name(tmp_path: Path) -> None:
+    old, _ = save_user_theme(tmp_path, "Mein", builtin_theme("Neon"))
+    path, name = save_user_theme(tmp_path, "Mein", builtin_theme("Hell"), overwrite=True)
+    assert (path, name) == (old, "Mein")
+    assert list_user_themes(tmp_path) == (("Mein", builtin_theme("Hell")),)
+    assert user_theme_path(tmp_path, "mein") == old
+    assert user_theme_path(tmp_path, "Fehlt") is None
+
+
+def test_save_user_theme_skips_a_taken_file_stem(tmp_path: Path) -> None:
+    save_user_theme(tmp_path, "AB", builtin_theme("Neon"))
+    path, name = save_user_theme(tmp_path, "A/B", builtin_theme("Hell"))
+    assert (path.name, name) == ("AB (2).json", "A/B (2)")
 
 
 def test_sanitize_theme_filename(tmp_path: Path) -> None:

@@ -30,6 +30,15 @@ def test_function_keys_f7_to_f11_and_settings_on_f8_not_f12() -> None:
     assert all(h.vk != 0x7B for h in HOTKEYS)  # F12 is the debugger key
 
 
+def test_next_theme_sits_on_f6_and_keeps_older_ids() -> None:
+    next_theme = by_action(HotkeyAction.NEXT_THEME)
+    assert next_theme.vk == 0x75  # F6
+    assert next_theme.label == "Strg+Umschalt+F6"
+    assert next_theme.active is True
+    assert next_theme.id == len(HOTKEYS)  # appended: the ids of F7..F11 did not move
+    assert by_action(HotkeyAction.TOGGLE_OVERLAY).id == 1
+
+
 def test_labels_are_german() -> None:
     assert by_action(HotkeyAction.TOGGLE_OVERLAY).label == "Strg+Umschalt+F9"
     assert by_action(HotkeyAction.OPEN_SETTINGS).label == "Strg+Umschalt+F8"
@@ -43,6 +52,7 @@ def test_record_and_benchmark_are_active() -> None:
         HotkeyAction.OPEN_SETTINGS,
         HotkeyAction.RECORD,
         HotkeyAction.BENCHMARK,
+        HotkeyAction.NEXT_THEME,
     }
     record = by_action(HotkeyAction.RECORD)
     benchmark = by_action(HotkeyAction.BENCHMARK)

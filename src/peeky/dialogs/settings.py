@@ -44,11 +44,14 @@ from peeky.dialogs.settings_form import (
     METRIC_LABELS,
     FormValues,
     form_from_settings,
+    general_preview,
     hotkey_hints,
     int_bounds,
     percent_bounds,
+    restore_general,
     settings_from_form,
 )
+from peeky.metrics import DisplayStatus
 from peeky.settings import CORNER_LABELS, LAYOUT_LABELS, Corner, Layout, Settings
 
 TITLE = "Peeky – Einstellungen"
@@ -68,12 +71,19 @@ class SettingsController(Protocol):
         """What the overlay shows now (profile or preview). Optional, else ``settings``."""
         ...
 
+    def display_status(self) -> DisplayStatus:
+        """Monitor Hz for the threshold hint. Optional, else 60 Hz."""
+        ...
+
 
 class SettingsDialog(QDialog):
     def __init__(self, controller: SettingsController, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._reset_position = False
+        self._loading = True
+        self._general_before: dict[str, object] = {}
+        self._previewed = False
         self.setWindowTitle(TITLE)
         # Closing the dialog only hides it; Peeky keeps running (quitOnLastWindowClosed off).
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
@@ -106,6 +116,7 @@ class SettingsDialog(QDialog):
         self.buttons.clicked.connect(self._on_button)
         layout.addWidget(self.buttons)
 
+        self._connect_live_fields()
         self.load(controller.settings)
 
     # --- building ---------------------------------------------------------------------
@@ -182,10 +193,22 @@ class SettingsDialog(QDialog):
         grid.setColumnStretch(1, 1)
         return box
 
+    def _connect_live_fields(self) -> None:
+        """Overlay fields preview at once; the temperature limits only feed the preview."""
+        for check in self.metric_boxes.values():
+            check.toggled.connect(self._on_general_changed)
+        self.layout_combo.currentIndexChanged.connect(self._on_general_changed)
+        self.corner_combo.currentIndexChanged.connect(self._on_general_changed)
+        for spin in (self.offset_spin, self.opacity_spin, self.scale_spin):
+            spin.valueChanged.connect(self._on_general_changed)
+        self.hints.gpu_temp.valueChanged.connect(self._update_context)
+        self.hints.cpu_temp.valueChanged.connect(self._update_context)
+
     # --- form <-> settings ------------------------------------------------------------
 
     def load(self, settings: Settings) -> None:
         """Show ``settings`` in the widgets and forget unsaved edits."""
+        self._loading = True
         form = form_from_settings(settings)
         for name, check in self.metric_boxes.items():
             check.setChecked(form.metrics.get(name, True))
@@ -200,8 +223,11 @@ class SettingsDialog(QDialog):
         self.appearance.set_form(appearance_from_settings(settings))
         self._saved = settings
         self._previewed = False
+        self._general_before = {}
         self._reset_position = False
         self._show_position(settings)
+        self._loading = False
+        self._update_context()
 
     def form_values(self) -> FormValues:
         return FormValues(
@@ -243,27 +269,70 @@ class SettingsDialog(QDialog):
         super().accept()
 
     def reject(self) -> None:
-        """Cancel and the window close undo an appearance preview on the overlay.
+        """Cancel and the window close undo a preview on the overlay.
 
-        Only the look goes back to the last loaded settings. A game profile and a
-        Ctrl+wheel scale on the overlay stay. Without a preview nothing is touched.
+        The look goes back to what the overlay showed before the first preview
+        (a profile theme stays). Previewed "Allgemein" fields get
+        the value the overlay had before they were edited, so a game profile and a
+        Ctrl+wheel scale stay. Without a preview nothing is touched.
         """
         preview = getattr(self._controller, "preview", None)
         if preview is not None and self._previewed:
-            saved = appearance_from_settings(self._saved)
-            preview(settings_with_appearance(self._shown(), saved))
+            restored = restore_general(self._shown(), self._general_before)
+            preview(settings_with_appearance(restored, self._look_before))
             self._previewed = False
+            self._general_before = {}
         super().reject()
 
     def _shown(self) -> Settings:
         return getattr(self._controller, "effective", self._controller.settings)
 
-    def _preview_appearance(self, form: AppearanceForm) -> None:
+    def _provisional(self) -> tuple[Settings, dict[str, object]]:
+        """What the overlay should show now, and the general values to restore."""
+        return general_preview(self._shown(), self._saved, self.form_values(), self._general_before)
+
+    def _send_preview(self) -> None:
         preview = getattr(self._controller, "preview", None)
         if preview is None:
             return
+        if not self._previewed:
+            # The look the overlay had before the first preview (may be a profile theme).
+            self._look_before = appearance_from_settings(self._shown())
+        settings, self._general_before = self._provisional()
         self._previewed = True
-        preview(settings_with_appearance(self._shown(), form))
+        preview(settings_with_appearance(settings, self.appearance.form()))
+
+    def _preview_appearance(self, _form: AppearanceForm) -> None:
+        self._send_preview()
+
+    def _on_general_changed(self, *_args: object) -> None:
+        if self._loading:
+            return
+        self._send_preview()
+        self._update_context()
+
+    def _update_context(self, *_args: object) -> None:
+        """Hand layout, check boxes, scale, opacity and limits to the appearance preview."""
+        if self._loading:
+            return
+        settings, _before = self._provisional()
+        self.appearance.set_context(
+            settings.model_copy(
+                update={
+                    "gpu_temp_limit_c": self.hints.gpu_temp.value(),
+                    "cpu_temp_limit_c": self.hints.cpu_temp.value(),
+                }
+            ),
+            refresh_hz=self._refresh_hz(),
+        )
+
+    def _refresh_hz(self) -> float | None:
+        """Hz of the game's monitor from ``display_status`` (optional), else ``None``."""
+        source = getattr(self._controller, "display_status", None)
+        if source is None:
+            return None
+        hz = source().refresh_hz
+        return hz if isinstance(hz, int | float) and hz > 0 else None
 
     def _on_button(self, button: QAbstractButton) -> None:
         if self.buttons.buttonRole(button) == QDialogButtonBox.ButtonRole.ApplyRole:

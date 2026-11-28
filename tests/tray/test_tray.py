@@ -40,6 +40,9 @@ class FakeActions:
     def open_sessions(self) -> None:
         self.calls.append("open_sessions")
 
+    def open_display_check(self) -> None:
+        self.calls.append("open_display_check")
+
     def save_profile(self) -> None:
         self.calls.append("save_profile")
 
@@ -73,6 +76,7 @@ def test_menu_texts_are_german_and_call_the_controller(app: QApplication) -> Non
         "Einstellungen…",
         "Profil für dieses Spiel speichern",
         "Sessions…",
+        "Anzeige-Check…",
         "sep",
         "Über Peeky",
         "sep",
@@ -88,6 +92,7 @@ def test_menu_texts_are_german_and_call_the_controller(app: QApplication) -> Non
     tray.settings_action.trigger()
     tray.profile_action.trigger()
     tray.sessions_action.trigger()
+    tray.display_check_action.trigger()
     tray.quit_action.trigger()
     assert actions.calls == [
         "toggle_overlay",
@@ -95,6 +100,7 @@ def test_menu_texts_are_german_and_call_the_controller(app: QApplication) -> Non
         "open_settings",
         "save_profile",
         "open_sessions",
+        "open_display_check",
         "quit",
     ]
 
@@ -123,3 +129,40 @@ def test_double_click_opens_settings(app: QApplication) -> None:
     assert actions.calls == []
     tray.icon.activated.emit(QSystemTrayIcon.ActivationReason.DoubleClick)
     assert actions.calls == ["open_settings"]
+
+
+class ProfileActions(FakeActions):
+    def __init__(self, name: str | None) -> None:
+        super().__init__()
+        self.name = name
+
+    def save_profile(self) -> str | None:
+        super().save_profile()
+        return self.name
+
+
+def test_profile_message_is_german() -> None:
+    from peeky.tray.tray import NO_GAME_MESSAGE, profile_message
+
+    assert profile_message(None) == NO_GAME_MESSAGE
+    assert NO_GAME_MESSAGE == "Kein Spiel erkannt – Profil nicht gespeichert"
+    assert profile_message("cs2.exe") == "Profil für cs2.exe gespeichert"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (None, "Kein Spiel erkannt – Profil nicht gespeichert"),
+        ("cs2.exe", "Profil für cs2.exe gespeichert"),
+    ],
+)
+def test_saving_a_profile_tells_the_user(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch, name: str | None, expected: str
+) -> None:
+    actions = ProfileActions(name)
+    tray = PeekyTray(actions)
+    shown: list[str] = []
+    monkeypatch.setattr(tray.icon, "showMessage", lambda _title, text, *_args: shown.append(text))
+    tray.profile_action.trigger()
+    assert actions.calls == ["save_profile"]
+    assert shown == [expected]
