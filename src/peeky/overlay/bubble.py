@@ -8,8 +8,9 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics, QPainter, QPainterPath
 
+from peeky.overlay.fonts import draw_text
 from peeky.overlay.layouts import TileMetrics
-from peeky.overlay.tile import TILE_BG, TILE_TEXT, TileStyle
+from peeky.overlay.tile import TileStyle
 
 
 def extra_height(style: TileStyle, text: str | None) -> int:
@@ -30,12 +31,23 @@ def paint_bubble(painter: QPainter, style: TileStyle, text: str, top: int, width
     path = QPainterPath()
     radius = float(metrics.radius)
     path.addRoundedRect(0.0, float(rect_y), float(width), float(rect_h), radius, radius)
-    painter.fillPath(path, TILE_BG)
+    # Alpha 0 (the Minimal theme) keeps the outline and skips the fill.
+    if style.background.alpha() != 0:
+        painter.fillPath(path, style.background)
     painter.setFont(style.row_font)
-    painter.setPen(TILE_TEXT)
     inner = width - 2 * metrics.padding_x
     shown = font_metrics.elidedText(text, Qt.TextElideMode.ElideRight, max(inner, 0))
-    painter.drawText(metrics.padding_x, rect_y + pad + font_metrics.ascent(), shown)
+    draw_text(
+        painter,
+        metrics.padding_x,
+        rect_y + pad + font_metrics.ascent(),
+        shown,
+        style.text_color,
+        style.text_effect,
+        style.effect_color,
+        style.outline_px,
+        style.shadow_px,
+    )
 
 
 def _pad(metrics: TileMetrics) -> int:

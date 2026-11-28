@@ -8,6 +8,7 @@ current settings when it opens again. ``open_first_run`` opens it once on the fi
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Protocol
 
 from loguru import logger
@@ -27,10 +28,17 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
+from peeky.dialogs.appearance import AppearancePage
+from peeky.dialogs.appearance_form import (
+    AppearanceForm,
+    appearance_from_settings,
+    settings_with_appearance,
+)
 from peeky.dialogs.hints import HintGroup
 from peeky.dialogs.settings_form import (
     METRIC_LABELS,
@@ -51,6 +59,15 @@ class SettingsController(Protocol):
     def settings(self) -> Settings: ...
     def apply(self, settings: Settings) -> str | None: ...
 
+    def preview(self, settings: Settings) -> None:
+        """Provisional overlay update. The dialog calls this only when it exists."""
+        ...
+
+    @property
+    def effective(self) -> Settings:
+        """What the overlay shows now (profile or preview). Optional, else ``settings``."""
+        ...
+
 
 class SettingsDialog(QDialog):
     def __init__(self, controller: SettingsController, parent: QWidget | None = None) -> None:
@@ -62,12 +79,19 @@ class SettingsDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_QuitOnClose, False)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(self._build_metrics())
-        layout.addWidget(self._build_overlay())
-        layout.addWidget(self._build_process())
+        self.tabs = QTabWidget()
+        general = QWidget()
+        general_layout = QVBoxLayout(general)
+        general_layout.addWidget(self._build_metrics())
+        general_layout.addWidget(self._build_overlay())
+        general_layout.addWidget(self._build_process())
         self.hints = HintGroup()
-        layout.addWidget(self.hints)
-        layout.addWidget(self._build_hotkeys())
+        general_layout.addWidget(self.hints)
+        general_layout.addWidget(self._build_hotkeys())
+        self.tabs.addTab(general, "Allgemein")
+        self.appearance = AppearancePage(on_change=self._preview_appearance)
+        self.tabs.addTab(self.appearance, "Aussehen")
+        layout.addWidget(self.tabs)
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
@@ -94,7 +118,10 @@ class SettingsDialog(QDialog):
             check = QCheckBox(label)
             self.metric_boxes[name] = check
             grid.addWidget(check, index // 3, index % 3)
-        hint = QLabel(f"Die Häkchen wirken nur im Layout „{LAYOUT_LABELS[Layout.STANDARD]}“.")
+        hint = QLabel(
+            "Die Häkchen wirken in den Layouts "
+            f"„{LAYOUT_LABELS[Layout.STANDARD]}“ und „{LAYOUT_LABELS[Layout.BAR]}“."
+        )
         hint.setWordWrap(True)
         grid.addWidget(hint, (len(METRIC_LABELS) + 2) // 3, 0, 1, 3)
         return box
@@ -170,6 +197,9 @@ class SettingsDialog(QDialog):
         self.benchmark_spin.setValue(form.benchmark_seconds)
         self.process_edit.setText(form.pinned_process)
         self.hints.load(form)
+        self.appearance.set_form(appearance_from_settings(settings))
+        self._saved = settings
+        self._previewed = False
         self._reset_position = False
         self._show_position(settings)
 
@@ -194,7 +224,13 @@ class SettingsDialog(QDialog):
         The controller leaves ``autostart`` unchanged then and returns the German text;
         the box is shown here so the controller stays free of Qt.
         """
-        settings = settings_from_form(self.form_values(), self._controller.settings)
+        values = self.form_values()
+        current = self._controller.settings
+        if values.scale_percent == self._saved.scale_percent:
+            # Untouched field: keep a scale set by Ctrl+wheel while the dialog was open.
+            values = replace(values, scale_percent=current.scale_percent)
+        settings = settings_from_form(values, current)
+        settings = settings_with_appearance(settings, self.appearance.form())
         message = self._controller.apply(settings)
         self.load(self._controller.settings)
         if message:
@@ -205,6 +241,29 @@ class SettingsDialog(QDialog):
     def accept(self) -> None:
         self.apply_changes()
         super().accept()
+
+    def reject(self) -> None:
+        """Cancel and the window close undo an appearance preview on the overlay.
+
+        Only the look goes back to the last loaded settings. A game profile and a
+        Ctrl+wheel scale on the overlay stay. Without a preview nothing is touched.
+        """
+        preview = getattr(self._controller, "preview", None)
+        if preview is not None and self._previewed:
+            saved = appearance_from_settings(self._saved)
+            preview(settings_with_appearance(self._shown(), saved))
+            self._previewed = False
+        super().reject()
+
+    def _shown(self) -> Settings:
+        return getattr(self._controller, "effective", self._controller.settings)
+
+    def _preview_appearance(self, form: AppearanceForm) -> None:
+        preview = getattr(self._controller, "preview", None)
+        if preview is None:
+            return
+        self._previewed = True
+        preview(settings_with_appearance(self._shown(), form))
 
     def _on_button(self, button: QAbstractButton) -> None:
         if self.buttons.buttonRole(button) == QDialogButtonBox.ButtonRole.ApplyRole:

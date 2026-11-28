@@ -434,3 +434,26 @@ def test_benchmark_without_a_recorder_logs_and_does_nothing(tmp_path: Path) -> N
         logger.remove(handler)
     assert controller.overlay_banner(0.0) is None
     assert any("recorder" in message.lower() for message in messages)
+
+
+def test_preview_shows_settings_without_saving(tmp_path: Path) -> None:
+    controller, store, overlay, capture, sensors, _, seen = make(tmp_path)
+    shown = Settings(opacity=0.4)
+    controller.preview(shown)
+    assert overlay.applied == [shown]
+    assert store.settings == Settings()
+    assert not store.path.exists() or load_settings(store.path) == Settings()
+    assert seen == []
+    assert capture.pinned == [] and sensors.intervals == []
+    controller.preview(store.settings)
+    assert overlay.applied[-1] == Settings()
+
+
+def test_wheel_scale_is_saved_without_reapplying(tmp_path: Path) -> None:
+    controller, store, overlay, _, _, _, seen = make(tmp_path)
+    controller.on_scale_changed(125)
+    assert load_settings(store.path).scale_percent == 125
+    assert overlay.applied == []
+    assert [s.scale_percent for s in seen] == [125]
+    controller.on_scale_changed(125)
+    assert len(seen) == 1

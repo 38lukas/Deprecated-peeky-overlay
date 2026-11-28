@@ -69,6 +69,7 @@ def main() -> None:
     overlay.set_banner_source(controller.overlay_banner)
     overlay.set_on_target(controller.on_target)
     overlay.position_dragged.connect(controller.on_position_dragged)
+    overlay.scale_changed.connect(controller.on_scale_changed)
     settings_dialog = SettingsDialogHost(controller)
     controller.set_settings_opener(settings_dialog.open)
     sessions_dialog = SessionsDialogHost(database)

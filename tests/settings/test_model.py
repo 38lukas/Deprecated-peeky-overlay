@@ -7,6 +7,7 @@ from peeky.settings import (
     FreePosition,
     Layout,
     MetricToggles,
+    OverlayStyle,
     Settings,
     settings_from_data,
 )
@@ -39,12 +40,16 @@ def test_defaults_match_plan() -> None:
     assert s.profiles == {}
     assert s.benchmark_seconds == 60
     assert s.first_run_done is False
+    assert s.theme_name == "Peeky"
+    assert s.favorite_themes == ("Peeky", "Minimal")
+    assert s.style == OverlayStyle()
     assert all(MetricToggles().model_dump().values())
 
 
 def test_layout_labels_are_german() -> None:
     assert LAYOUT_LABELS[Layout.FPS_ONLY] == "Nur FPS"
     assert LAYOUT_LABELS[Layout.COMPACT] == "Kompakt"
+    assert LAYOUT_LABELS[Layout.BAR] == "Leiste"
     assert set(LAYOUT_LABELS) == set(Layout)
 
 

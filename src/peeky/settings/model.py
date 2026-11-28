@@ -1,6 +1,7 @@
 """The settings model: every user choice with its default and allowed range (M4.1).
 
 Pure pydantic, no Qt. Unknown keys are ignored so older and newer files still load.
+``style`` (M8.1) is the overlay look; a file without it loads the theme "Peeky".
 """
 
 from __future__ import annotations
@@ -8,6 +9,8 @@ from __future__ import annotations
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from peeky.settings.style import OverlayStyle
 
 
 class Corner(StrEnum):
@@ -26,6 +29,7 @@ class Layout(StrEnum):
     COMPACT = "compact"
     STANDARD = "standard"
     BENCHMARK = "benchmark"
+    BAR = "bar"
 
 
 CORNER_LABELS: dict[Corner, str] = {
@@ -40,6 +44,7 @@ LAYOUT_LABELS: dict[Layout, str] = {
     Layout.COMPACT: "Kompakt",
     Layout.STANDARD: "Standard",
     Layout.BENCHMARK: "Benchmark",
+    Layout.BAR: "Leiste",
 }
 
 
@@ -92,8 +97,16 @@ class MetricToggles(_Model):
     ram: bool = True
 
 
+_DEFAULT_FAVORITE_THEMES = ("Peeky", "Minimal")
+
+
 class Settings(_Model):
-    """All persistent settings. Immutable: change them through ``SettingsStore.update``."""
+    """All persistent settings. Immutable: change them through ``SettingsStore.update``.
+
+    ``style`` is the overlay look. ``OverlayStyle()`` is the theme "Peeky" (the M4 tile).
+    ``theme_name`` is the display name only. ``favorite_themes`` is what a later hotkey
+    cycles through.
+    """
 
     overlay_visible: bool = True
     click_through: bool = True
@@ -122,6 +135,9 @@ class Settings(_Model):
     profiles: dict[str, GameProfile] = Field(default_factory=dict)
     benchmark_seconds: int = Field(default=60, ge=10, le=600)
     first_run_done: bool = False
+    style: OverlayStyle = OverlayStyle()
+    theme_name: str = "Peeky"
+    favorite_themes: tuple[str, ...] = _DEFAULT_FAVORITE_THEMES
 
     @field_validator("pinned_process", mode="before")
     @classmethod
@@ -131,6 +147,33 @@ class Settings(_Model):
             value = value.strip()
             return value or None
         return value
+
+    @field_validator("theme_name", mode="before")
+    @classmethod
+    def _blank_theme_is_peeky(cls, value: object) -> object:
+        """An empty display name means the built-in theme "Peeky"."""
+        if isinstance(value, str):
+            return value.strip() or "Peeky"
+        return value
+
+    @field_validator("favorite_themes", mode="before")
+    @classmethod
+    def _clean_favorite_themes(cls, value: object) -> object:
+        """Drop blank names. If nothing remains, use Peeky and Minimal."""
+        if isinstance(value, str) or not isinstance(value, (list, tuple)):
+            raise ValueError(  # noqa: TRY004 - repair drops the field only on ValueError
+                "favorite themes must be a list of names"
+            )
+        names: list[str] = []
+        for item in value:
+            if not isinstance(item, str):
+                raise ValueError(  # noqa: TRY004 - repair drops the field only on ValueError
+                    "favorite theme names must be text"
+                )
+            name = item.strip()
+            if name:
+                names.append(name)
+        return tuple(names) if names else _DEFAULT_FAVORITE_THEMES
 
 
 def settings_from_data(data: object) -> tuple[Settings, list[str]]:

@@ -7,7 +7,9 @@ The record hotkey starts and stops a session. The benchmark hotkey runs a countd
 a recording of ``benchmark_seconds`` and a summary; the overlay calls ``overlay_banner``
 on each refresh. A target change (``on_target``) lays a game profile over the overlay
 without writing the global settings. Autostart runs only when that switch changes.
-No Qt import: tests use fakes for every part. Main thread only.
+``preview`` shows settings on the overlay without saving; cancel puts the stored
+settings back, including ``_effective``. No Qt import: tests use fakes for every
+part. Main thread only.
 """
 
 from __future__ import annotations
@@ -109,6 +111,11 @@ class AppController:
     @property
     def settings(self) -> Settings:
         return self._store.settings
+
+    @property
+    def effective(self) -> Settings:
+        """What the overlay shows: the store plus a game profile or a dialog preview."""
+        return self._effective
 
     def add_listener(self, listener: SettingsListener) -> None:
         """Call ``listener(settings)`` after every change."""
@@ -264,6 +271,34 @@ class AppController:
         logger.info("Settings changed: {}", ", ".join(sorted(changes)))
         self._notify(new)
         return message
+
+    def preview(self, settings: Settings) -> None:
+        """Show ``settings`` on the overlay without saving.
+
+        The store, the file and autostart stay as they are. Listeners are not
+        told. ``_effective`` becomes ``settings``, so a profile saved during the
+        preview copies that state. Cancel calls ``preview`` with the saved look on
+        top of ``effective``, so a profile and a wheel scale stay.
+        """
+        self._effective = settings
+        self._overlay.apply_settings(settings)
+
+    def on_scale_changed(self, scale_percent: int) -> None:
+        """Save a scale the tile already shows. Does not call ``apply_settings`` again.
+
+        The overlay window applied the scale on the wheel notch and emits this
+        500 ms later. Autostart is not touched. ``_effective`` keeps a profile or
+        a preview and only the scale is replaced.
+        """
+        if (
+            scale_percent == self.settings.scale_percent
+            and scale_percent == self._effective.scale_percent
+        ):
+            return
+        new = self._store.update(scale_percent=scale_percent)
+        self._effective = self._effective.model_copy(update={"scale_percent": scale_percent})
+        logger.info("Overlay scale {} %", scale_percent)
+        self._notify(new)
 
     def _apply_autostart(self, settings: Settings) -> tuple[Settings, str | None]:
         """Create or delete the logon task when the switch changed. Never at startup."""

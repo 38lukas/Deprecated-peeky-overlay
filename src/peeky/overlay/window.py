@@ -6,6 +6,8 @@ or the hint bubble appeared or expired. The same tick asks the optional benchmar
 banner and may draw the countdown, a status line or the session summary. That layout
 is temporary: the saved plan stays put. A hint bubble is extra height under the tile,
 painted in the same ``paintEvent``. No second timer and no Qt signal per frame.
+When the tile is not click-through, Ctrl+wheel changes the scale immediately and
+``scale_changed`` fires 500 ms after the last notch.
 ``FrameState`` computes the frame values, ``layouts`` decides what the layout shows,
 ``tile`` measures and paints it.
 
@@ -25,7 +27,7 @@ from dataclasses import replace
 from typing import Protocol
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QMouseEvent, QPainter, QPaintEvent, QScreen
+from PySide6.QtGui import QGuiApplication, QMouseEvent, QPainter, QPaintEvent, QScreen, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
 from peeky.capture.router import CaptureStatus
@@ -34,6 +36,7 @@ from peeky.display.monitor import monitor_area
 from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot
 from peeky.notify import HintSample, HintSession
 from peeky.overlay.bubble import extra_height, paint_bubble
+from peeky.overlay.coloring import apply_levels
 from peeky.overlay.frame_state import FrameState
 from peeky.overlay.layouts import (
     COUNTDOWN_PLAN,
@@ -41,10 +44,12 @@ from peeky.overlay.layouts import (
     LayoutPlan,
     TileContent,
     layout_plan,
+    stepped_scale,
     tile_content,
     tile_metrics,
 )
 from peeky.overlay.placement import free_position_from, tile_position
+from peeky.overlay.style import resolve_style
 from peeky.overlay.text import (
     FrameStats,
     OverlayText,
@@ -54,11 +59,14 @@ from peeky.overlay.text import (
     recording_status,
     summary_text,
 )
+from peeky.overlay.thresholds import Level
 from peeky.overlay.tile import TileStyle
 from peeky.recording.benchmark import BenchmarkBanner, Phase
 from peeky.settings import FreePosition, Settings
 
 MONITOR_CHECK_MS = 500
+SCALE_SAVE_DELAY_MS = 500
+_WHEEL_NOTCH = 120  # angleDelta units per wheel notch
 
 _BASE_FLAGS = (
     Qt.WindowType.FramelessWindowHint
@@ -93,6 +101,8 @@ class OverlayWindow(QWidget):
     # Emitted when a drag ends: the new ``FreePosition`` on the tile's current monitor.
     # The tile keeps it until the next ``apply_settings``; saving is the caller's job.
     position_dragged = Signal(object)
+    # Emitted 500 ms after the last Ctrl+wheel notch with the scale the tile shows.
+    scale_changed = Signal(int)
 
     def __init__(
         self,
@@ -134,12 +144,18 @@ class OverlayWindow(QWidget):
         self._hints = HintSession()
         self._bubble_text: str | None = None
         self._hint_sample = HintSample()
+        self._levels: dict[str, Level] = {}
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)
         self._monitor_timer = QTimer(self)
         self._monitor_timer.setInterval(MONITOR_CHECK_MS)
         self._monitor_timer.timeout.connect(self.check_monitor)
+        self._wheel_rest = 0
+        self._scale_timer = QTimer(self)
+        self._scale_timer.setSingleShot(True)
+        self._scale_timer.setInterval(SCALE_SAVE_DELAY_MS)
+        self._scale_timer.timeout.connect(self._emit_scale)
 
         self._apply(self._settings, set_visibility=False)
         self._timer.start()
@@ -182,8 +198,12 @@ class OverlayWindow(QWidget):
     def _apply(self, settings: Settings, set_visibility: bool) -> None:
         self._settings = settings
         self._free_position = settings.free_position
-        self._plan = layout_plan(settings.layout, settings.metrics)
-        self._style = TileStyle(tile_metrics(settings.scale_percent))
+        self._levels = {}
+        self._plan = layout_plan(settings.layout, settings.metrics, settings.style.metric_order)
+        self._style = TileStyle(
+            tile_metrics(settings.scale_percent),
+            resolve_style(settings.style, settings.scale_percent),
+        )
         self._frame_state.configure(settings.graph_frames, settings.refresh_hz)
         self._timer.setInterval(round(1000 / settings.refresh_hz))
         self.setWindowOpacity(settings.opacity)
@@ -218,10 +238,11 @@ class OverlayWindow(QWidget):
     # --- timer ----------------------------------------------------------------------
 
     def refresh(self) -> None:
-        """Pull the newest data; repaint if text, graph or the hint bubble changed.
+        """Pull the newest data; repaint if text, graph, levels or the bubble changed.
 
         An expired bubble is taken down on this tick even when the tile text and the
-        graph did not change. That check happens before the early return.
+        graph did not change. That check happens before the early return. A colour
+        level lives on the text, so a level change repaints when the strings did not.
         """
         hwnd_before = self._target_hwnd
         now = self._clock()
@@ -265,7 +286,10 @@ class OverlayWindow(QWidget):
             remaining = 0.0 if banner.remaining_s is None else banner.remaining_s
             return replace(live, status=recording_status(remaining)), self._plan
         if banner.phase is Phase.SUMMARY and banner.summary is not None:
-            return summary_text(banner.summary), SUMMARY_PLAN
+            style = self._settings.style
+            return summary_text(
+                banner.summary, label_style=style.label_style, show_units=style.show_units
+            ), SUMMARY_PLAN
         return live, self._plan
 
     def _current_text(self, now: float | None = None) -> OverlayText:
@@ -299,7 +323,30 @@ class OverlayWindow(QWidget):
             gpu_load_percent=None if stale else snapshot.gpu_load_percent,
             gpu_clock_mhz=None if stale else snapshot.gpu_clock_mhz,
         )
-        return overlay_text(snapshot, now=now, process=process, fps=fps, frames=stats)
+        look = self._settings.style
+        text = overlay_text(
+            snapshot,
+            now=now,
+            process=process,
+            fps=fps,
+            frames=stats,
+            label_style=look.label_style,
+            show_units=look.show_units,
+        )
+        stutters = None if stats is None else stats.stutters_per_minute
+        text, self._levels = apply_levels(
+            text,
+            fps=fps,
+            low=low,
+            stutters_per_minute=None if stutters is None else float(stutters),
+            gpu_temp_c=None if stale else snapshot.gpu_temp_c,
+            cpu_temp_c=None if stale else snapshot.cpu_temp_c,
+            style=look,
+            gpu_bad_c=self._settings.gpu_temp_limit_c,
+            cpu_bad_c=self._settings.cpu_temp_limit_c,
+            previous=self._levels,
+        )
+        return text
 
     # --- placement ------------------------------------------------------------------
 
@@ -378,6 +425,37 @@ class OverlayWindow(QWidget):
             return a
         screen = QGuiApplication.screenAt(center) or self.screen()
         return placement_rect(screen_info(screen), covers_monitor=False)
+
+    # --- Ctrl+wheel scale (only while not click-through) ----------------------------
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+        if self.click_through or not ctrl:
+            super().wheelEvent(event)
+            return
+        event.accept()
+        # High-resolution wheels send fractions of a notch; collect them.
+        self._wheel_rest += event.angleDelta().y()
+        steps = int(self._wheel_rest / _WHEEL_NOTCH)
+        if steps == 0:
+            return
+        self._wheel_rest -= steps * _WHEEL_NOTCH
+        self.set_scale(stepped_scale(self._settings.scale_percent, steps))
+
+    def set_scale(self, scale_percent: int) -> None:
+        """Show ``scale_percent`` now and emit ``scale_changed`` 500 ms after the last call."""
+        if scale_percent != self._settings.scale_percent:
+            settings = self._settings.model_copy(update={"scale_percent": scale_percent})
+            self._settings = settings
+            self._style = TileStyle(
+                tile_metrics(scale_percent), resolve_style(settings.style, scale_percent)
+            )
+            self._resize()
+            self.update()
+        self._scale_timer.start()
+
+    def _emit_scale(self) -> None:
+        self.scale_changed.emit(self._settings.scale_percent)
 
     # --- painting -------------------------------------------------------------------
 

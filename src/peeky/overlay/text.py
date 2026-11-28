@@ -11,8 +11,36 @@ import math
 from dataclasses import dataclass
 
 from peeky.metrics import BoundState, SensorSnapshot, Summary, format_session_time
+from peeky.overlay.thresholds import Level
+from peeky.settings import LabelStyle
 
 MISSING = "—"
+
+# Short captions. Unknown keys keep the long label. "fps" is the big-number unit.
+_SHORT_LABELS: dict[str, str] = {
+    "fps": "FPS",
+    "low_1": "1%",
+    "low_01": "0,1%",
+    "stutter": "Stotter",
+    "bound": "Limit",
+    "pc_latency": "Latenz",
+    "gpu_name": "GPU",
+    "cpu": "CPU",
+    "gpu": "GPU",
+    "vram": "VRAM",
+    "ram": "RAM",
+    "gpu_temp": "GPU",
+}
+
+
+def caption(key: str, long: str, label_style: LabelStyle = LabelStyle.LONG) -> str:
+    """Row caption. ``none`` is empty, ``short`` uses the map, ``long`` is ``long``."""
+    if label_style is LabelStyle.NONE:
+        return ""
+    if label_style is LabelStyle.SHORT:
+        return _SHORT_LABELS.get(key, long)
+    return long
+
 
 # Values older than this (sensor thread dead or hanging) are shown as missing.
 # Three times the default 1 s sensor interval.
@@ -29,9 +57,11 @@ def _number(value: float | None, decimals: int) -> str:
     return text.replace(".", ",")
 
 
-def _with_unit(value: float | None, decimals: int, unit: str) -> str:
+def _with_unit(value: float | None, decimals: int, unit: str, show_units: bool = True) -> str:
     number = _number(value, decimals)
-    return MISSING if number == MISSING else f"{number} {unit}"
+    if number == MISSING or not show_units:
+        return number
+    return f"{number} {unit}"
 
 
 def fmt_percent(value: float | None) -> str:
@@ -50,12 +80,18 @@ def fmt_gb(value: float | None) -> str:
     return _with_unit(value, 1, "GB")
 
 
-def fmt_used_total_gb(used: float | None, total: float | None) -> str:
-    """ "2,2 / 4,0 GB"; a missing side shows "—", both missing gives just "—"."""
+def _used_total_gb(used: float | None, total: float | None, show_units: bool) -> str:
+    """ "2,2 / 4,0 GB"; without units "2,2 / 4,0". Both missing is "—"."""
     left, right = _number(used, 1), _number(total, 1)
     if left == MISSING and right == MISSING:
         return MISSING
-    return f"{left} / {right} GB"
+    body = f"{left} / {right}"
+    return f"{body} GB" if show_units else body
+
+
+def fmt_used_total_gb(used: float | None, total: float | None) -> str:
+    """ "2,2 / 4,0 GB"; a missing side shows "—", both missing gives just "—"."""
+    return _used_total_gb(used, total, True)
 
 
 def _join(*parts: str) -> str:
@@ -72,6 +108,8 @@ class OverlayRow:
     # Stable id for layouts and checkboxes (M4.4); matches the ``MetricToggles`` field
     # names where one exists ("low_1", "cpu", ...), plus "gpu_temp".
     key: str = ""
+    # good/warn/bad from ``apply_levels``. None is drawn in the label/text colour.
+    level: Level | None = None
 
 
 def fmt_fps(value: float | None) -> str:
@@ -92,9 +130,16 @@ def fmt_bound(state: BoundState | None) -> str:
     return MISSING if state is None else BOUND_TEXT[state]
 
 
+def _per_minute(count: int | None, show_units: bool) -> str:
+    """Stutters as "3/min", or "3" when units are off. "—" if missing."""
+    if count is None:
+        return MISSING
+    return f"{count}/min" if show_units else str(count)
+
+
 def fmt_per_minute(count: int | None) -> str:
     """Stutters as "3/min"; "—" if missing."""
-    return MISSING if count is None else f"{count}/min"
+    return _per_minute(count, True)
 
 
 def fmt_ms(value: float | None) -> str:
@@ -112,23 +157,34 @@ class FrameStats:
     pc_latency_ms: float | None = None
 
 
-def frame_rows(stats: FrameStats | None, live: bool) -> tuple[OverlayRow, ...]:
+def _row(key: str, long: str, value: str, label_style: LabelStyle) -> OverlayRow:
+    return OverlayRow(caption(key, long, label_style), value, key)
+
+
+def frame_rows(
+    stats: FrameStats | None,
+    live: bool,
+    *,
+    label_style: LabelStyle = LabelStyle.LONG,
+    show_units: bool = True,
+) -> tuple[OverlayRow, ...]:
     """Rows under the graph. ``live`` is False when no frames arrive (FPS "—").
 
     Lows and stutters are always shown ("—" if missing or not live). "Limit" and
     "PC-Latenz" are hidden when their value is missing or no frames arrive.
+    Defaults keep the long German labels and the units.
     """
     s = stats if stats is not None and live else FrameStats()
     rows = [
-        OverlayRow("1%-Low", fmt_fps(s.one_percent_low), "low_1"),
-        OverlayRow("0,1%-Low", fmt_fps(s.point_one_percent_low), "low_01"),
-        OverlayRow("Stotterer", fmt_per_minute(s.stutters_per_minute), "stutter"),
+        _row("low_1", "1%-Low", fmt_fps(s.one_percent_low), label_style),
+        _row("low_01", "0,1%-Low", fmt_fps(s.point_one_percent_low), label_style),
+        _row("stutter", "Stotterer", _per_minute(s.stutters_per_minute, show_units), label_style),
     ]
     if s.bound is not None:
-        rows.append(OverlayRow("Limit", fmt_bound(s.bound), "bound"))
-    latency = fmt_ms(s.pc_latency_ms)
+        rows.append(_row("bound", "Limit", fmt_bound(s.bound), label_style))
+    latency = _with_unit(s.pc_latency_ms, 0, "ms", show_units)
     if latency != MISSING:
-        rows.append(OverlayRow("PC-Latenz", latency, "pc_latency"))
+        rows.append(_row("pc_latency", "PC-Latenz", latency, label_style))
     return tuple(rows)
 
 
@@ -144,6 +200,7 @@ class OverlayText:
     gpu_temp: OverlayRow = OverlayRow("GPU-Temp", MISSING, "gpu_temp")  # "Kompakt" (M4.4)
     status: str | None = None  # one line under the process name; None keeps the old height
     fps_unit: str = "FPS"  # drawn next to the big number; "" draws none
+    fps_level: Level | None = None  # set by ``apply_levels``; ``overlay_text`` leaves None
 
 
 def is_stale(snapshot: SensorSnapshot, now: float, stale_after_s: float = STALE_AFTER_S) -> bool:
@@ -157,36 +214,52 @@ def overlay_text(
     process: str | None = None,
     fps: float | None = None,
     frames: FrameStats | None = None,
+    *,
+    label_style: LabelStyle = LabelStyle.LONG,
+    show_units: bool = True,
 ) -> OverlayText:
     """Turn sensor values, target process, FPS and frame values into the tile's text.
 
     With ``now`` given, a stale snapshot is shown as all "—" rather than as old values.
     ``fps`` is already ``None`` when no frames arrived (see ``metrics.live_fps``); then
-    the frame rows show "—" or are hidden as well (see ``frame_rows``).
+    the frame rows show "—" or are hidden as well (see ``frame_rows``). Defaults keep
+    long labels and units ("64 °C", "2,2 / 4,0 GB"). Levels stay ``None``.
     """
     s = SensorSnapshot() if now is not None and is_stale(snapshot, now) else snapshot
+
+    def cell(key: str, long: str, value: str) -> OverlayRow:
+        return _row(key, long, value, label_style)
+
     return OverlayText(
         process=process or "Peeky",
         fps=fmt_fps(fps),
         gpu_name=s.gpu_name or MISSING,
-        frame_rows=frame_rows(frames, live=fps is not None),
-        gpu_temp=OverlayRow("GPU-Temp", fmt_temp(s.gpu_temp_c), "gpu_temp"),
+        frame_rows=frame_rows(
+            frames, fps is not None, label_style=label_style, show_units=show_units
+        ),
+        gpu_temp=cell("gpu_temp", "GPU-Temp", _with_unit(s.gpu_temp_c, 0, "°C", show_units)),
         rows=(
-            OverlayRow(
-                "CPU", _join(fmt_percent(s.cpu_load_percent), fmt_temp(s.cpu_temp_c)), "cpu"
+            cell(
+                "cpu",
+                "CPU",
+                _join(
+                    _with_unit(s.cpu_load_percent, 0, "%", show_units),
+                    _with_unit(s.cpu_temp_c, 0, "°C", show_units),
+                ),
             ),
-            OverlayRow(
+            cell(
+                "gpu",
                 "GPU",
                 _join(
-                    fmt_percent(s.gpu_load_percent),
-                    fmt_temp(s.gpu_temp_c),
-                    fmt_mhz(s.gpu_clock_mhz),
+                    _with_unit(s.gpu_load_percent, 0, "%", show_units),
+                    _with_unit(s.gpu_temp_c, 0, "°C", show_units),
+                    _with_unit(s.gpu_clock_mhz, 0, "MHz", show_units),
                 ),
-                "gpu",
             ),
-            OverlayRow("VRAM", fmt_used_total_gb(s.vram_used_gb, s.vram_total_gb), "vram"),
-            OverlayRow("RAM", fmt_used_total_gb(s.ram_used_gb, s.ram_total_gb), "ram"),
+            cell("vram", "VRAM", _used_total_gb(s.vram_used_gb, s.vram_total_gb, show_units)),
+            cell("ram", "RAM", _used_total_gb(s.ram_used_gb, s.ram_total_gb, show_units)),
         ),
+        fps_unit="FPS" if show_units else "",
     )
 
 
@@ -208,37 +281,67 @@ def countdown_text(digit: int) -> OverlayText:
     )
 
 
-def summary_text(summary: Summary) -> OverlayText:
-    """Session summary as overlay text. The same ``Summary`` the evaluation dialog uses."""
+def summary_text(
+    summary: Summary,
+    *,
+    label_style: LabelStyle = LabelStyle.LONG,
+    show_units: bool = True,
+) -> OverlayText:
+    """Session summary as overlay text. The same ``Summary`` the evaluation dialog uses.
+
+    ``label_style`` and ``show_units`` match ``overlay_text``. The countdown is
+    unchanged: it has no unit of its own.
+    """
     duration = MISSING if summary.duration_s is None else format_session_time(summary.duration_s)
     rows = [
-        OverlayRow("1%-Low", fmt_fps(summary.one_percent_low), "low_1"),
-        OverlayRow("0,1%-Low", fmt_fps(summary.point_one_percent_low), "low_01"),
-        OverlayRow("Dauer", duration, "duration"),
-        OverlayRow("Stotterer", _fmt_stutter_rate(summary.stutters_per_minute), "stutter"),
+        _row("low_1", "1%-Low", fmt_fps(summary.one_percent_low), label_style),
+        _row("low_01", "0,1%-Low", fmt_fps(summary.point_one_percent_low), label_style),
+        _row("duration", "Dauer", duration, label_style),
+        _row(
+            "stutter",
+            "Stotterer",
+            _fmt_stutter_rate(summary.stutters_per_minute, show_units),
+            label_style,
+        ),
     ]
     bounds = summary.bounds
     if bounds is not None:
-        gpu = fmt_percent(bounds.gpu * 100)
-        cpu = fmt_percent(bounds.cpu * 100)
-        rows.append(OverlayRow("Limit", f"GPU {gpu}  CPU {cpu}", "bounds"))
-    rows.append(OverlayRow("GPU max", fmt_temp(summary.max_gpu_temp_c), "gpu_max"))
-    rows.append(OverlayRow("CPU max", fmt_temp(summary.max_cpu_temp_c), "cpu_max"))
+        gpu = _with_unit(bounds.gpu * 100, 0, "%", show_units)
+        cpu = _with_unit(bounds.cpu * 100, 0, "%", show_units)
+        rows.append(_row("bounds", "Limit", f"GPU {gpu}  CPU {cpu}", label_style))
+    rows.append(
+        _row(
+            "gpu_max",
+            "GPU max",
+            _with_unit(summary.max_gpu_temp_c, 0, "°C", show_units),
+            label_style,
+        )
+    )
+    rows.append(
+        _row(
+            "cpu_max",
+            "CPU max",
+            _with_unit(summary.max_cpu_temp_c, 0, "°C", show_units),
+            label_style,
+        )
+    )
     return OverlayText(
         process="Benchmark",
         fps=fmt_fps(summary.avg_fps),
         gpu_name=MISSING,
         rows=(),
         frame_rows=tuple(rows),
-        fps_unit="FPS",
+        fps_unit="FPS" if show_units else "",
     )
 
 
-def _fmt_stutter_rate(value: float | None) -> str:
+def _fmt_stutter_rate(value: float | None, show_units: bool = True) -> str:
     """Stutters per minute: "—" if missing, "{n}/min" near an integer, else one decimal."""
     if value is None or not math.isfinite(value):
         return MISSING
     nearest = round(value)
     if abs(value - nearest) <= 0.05:
-        return f"{int(nearest)}/min"
-    return f"{value:.1f}/min".replace(".", ",")
+        text = str(int(nearest))
+    else:
+        text = f"{value:.1f}".replace(".", ",")
+    return f"{text}/min" if show_units else text

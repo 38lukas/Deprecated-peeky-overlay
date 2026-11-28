@@ -6,6 +6,7 @@ from peeky.overlay.layouts import (
     layout_plan,
     pick_rows,
     scaled,
+    stepped_scale,
     tile_content,
     tile_metrics,
 )
@@ -88,6 +89,43 @@ def test_pick_rows_keeps_key_order_and_skips_missing() -> None:
 
 def test_fps_only_is_the_default_plan() -> None:
     assert layout_plan(Layout.FPS_ONLY, ALL) == LayoutPlan()
+    assert layout_plan(Layout.FPS_ONLY, ALL, ("ram", "nope")) == LayoutPlan()
+
+
+def test_standard_order_drops_unknown_ids_and_keeps_the_rest() -> None:
+    content = tile_content(TEXT, layout_plan(Layout.STANDARD, ALL, ("ram", "nope", "cpu")))
+    assert "nope" not in content.order
+    sensors = keys(content.sensor_rows)
+    assert sensors.index("ram") < sensors.index("cpu")
+    assert "gpu" in sensors and "vram" in sensors
+    assert "fps" in content.order and "low_1" in keys(content.frame_rows)
+    assert content.graph and content.gpu_name == "RTX 4070"
+
+
+def test_compact_ignores_metric_order() -> None:
+    content = tile_content(TEXT, layout_plan(Layout.COMPACT, ALL, ("ram", "nope", "cpu")))
+    assert content.order == ()
+    assert [(row.label, row.value) for row in content.frame_rows] == [
+        ("1%-Low", "90"),
+        ("GPU-Temp", "64 °C"),
+    ]
+
+
+def test_bar_is_one_line_and_the_graph_is_a_sparkline() -> None:
+    content = tile_content(TEXT, layout_plan(Layout.BAR, ALL))
+    assert content.bar and content.process == "Game.exe"
+    assert content.graph
+    assert content.order[0] == "fps"
+    assert "graph" in content.order
+    assert all(row.key != "graph" for row in (*content.frame_rows, *content.sensor_rows))
+    assert content.big_rows == ()
+
+
+def test_bar_omits_an_unchecked_fps() -> None:
+    content = tile_content(TEXT, layout_plan(Layout.BAR, MetricToggles(fps=False)))
+    assert content.bar and content.fps is None
+    assert "fps" not in content.order
+    assert content.process == "Game.exe"
 
 
 def test_metrics_scale() -> None:
@@ -103,3 +141,14 @@ def test_scaled_never_rounds_a_size_to_zero() -> None:
     assert scaled(1, 50) == 1
     assert scaled(0, 200) == 0
     assert scaled(10, 150) == 15
+
+
+def test_stepped_scale_moves_in_5_percent_steps_within_limits() -> None:
+    assert stepped_scale(100, 1) == 105
+    assert stepped_scale(100, -2) == 90
+    assert stepped_scale(100, 0) == 100
+    assert stepped_scale(198, 1) == 200
+    assert stepped_scale(200, 3) == 200
+    assert stepped_scale(77, -1) == 75
+    assert stepped_scale(103, 1) == 105
+    assert stepped_scale(103, -1) == 100

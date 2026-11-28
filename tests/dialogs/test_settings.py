@@ -309,3 +309,87 @@ def test_first_run_then_ok_keeps_first_run_done(app: QApplication, tmp_path: Pat
     saved = load_settings(store.path)
     assert saved.first_run_done is True
     assert saved.scale_percent == 110
+
+
+class PreviewController(FakeController):
+    def __init__(self, settings: Settings | None = None) -> None:
+        super().__init__(settings)
+        self.previews: list[Settings] = []
+
+    def preview(self, settings: Settings) -> None:
+        self.previews.append(settings)
+
+
+def test_appearance_edit_previews_and_cancel_restores(app: QApplication) -> None:
+    controller = PreviewController(LOADED)
+    dialog = SettingsDialog(controller)
+    dialog.show()
+    assert dialog.tabs.tabText(1) == "Aussehen"
+    dialog.appearance.radius_spin.setValue(3)
+    shown = controller.previews[-1]
+    assert shown.style.corner_radius_px == 3
+    assert shown.theme_name == "Peeky (geändert)"
+    assert shown.layout is LOADED.layout
+    assert controller.applied == []
+    dialog.buttons.button(Button.Cancel).click()
+    assert controller.previews[-1] == LOADED
+    assert controller.applied == []
+
+
+def test_appearance_ok_saves_the_style(app: QApplication) -> None:
+    controller = PreviewController(LOADED)
+    dialog = SettingsDialog(controller)
+    dialog.show()
+    dialog.appearance.radius_spin.setValue(3)
+    dialog.buttons.button(Button.Ok).click()
+    saved = controller.applied[-1]
+    assert saved.style.corner_radius_px == 3
+    assert saved.pinned_process == LOADED.pinned_process
+
+
+class ProfileController(PreviewController):
+    """The overlay shows a game profile (layout "Benchmark") on top of the store."""
+
+    def __init__(self, settings: Settings) -> None:
+        super().__init__(settings)
+        self.effective = settings.model_copy(update={"layout": Layout.BENCHMARK})
+
+    def preview(self, settings: Settings) -> None:
+        super().preview(settings)
+        self.effective = settings
+
+
+def test_close_without_preview_leaves_the_overlay_alone(app: QApplication) -> None:
+    controller = ProfileController(LOADED)
+    dialog = SettingsDialog(controller)
+    dialog.show()
+    dialog.buttons.button(Button.Cancel).click()
+    assert controller.previews == []
+
+
+def test_cancel_keeps_the_profile_and_restores_only_the_look(app: QApplication) -> None:
+    controller = ProfileController(LOADED)
+    dialog = SettingsDialog(controller)
+    dialog.show()
+    dialog.appearance.radius_spin.setValue(3)
+    assert controller.previews[-1].layout is Layout.BENCHMARK
+    dialog.buttons.button(Button.Cancel).click()
+    restored = controller.previews[-1]
+    assert restored.layout is Layout.BENCHMARK
+    assert restored.style == LOADED.style
+    assert restored.theme_name == LOADED.theme_name
+
+
+def test_ok_keeps_a_wheel_scale_from_while_the_dialog_was_open(app: QApplication) -> None:
+    controller = FakeController(LOADED)
+    dialog = SettingsDialog(controller)
+    dialog.show()
+    controller.settings = controller.settings.model_copy(update={"scale_percent": 150})
+    dialog.buttons.button(Button.Ok).click()
+    assert controller.applied[-1].scale_percent == 150
+
+
+def test_tests_use_a_temporary_appdata(isolated_appdata) -> None:
+    import os
+
+    assert os.environ["APPDATA"] == str(isolated_appdata)

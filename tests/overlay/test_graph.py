@@ -1,22 +1,27 @@
 import os
+from dataclasses import replace
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from peeky.overlay.graph import (
+    DEFAULT_GRAPH_COLORS,
     GRAPH_FRAMES,
     REFERENCE_HEADROOM,
     REFERENCE_MS,
+    GraphColors,
+    GraphGeometry,
     Rect,
     Tone,
     draw_frame_graph,
     graph_geometry,
     tone_for,
 )
+from peeky.settings import GraphStyle
 
 RECT = Rect(10.0, 20.0, 239.0, 50.0)  # 1 px per slot, bottom at y = 70
 
@@ -97,6 +102,86 @@ def test_draw_runs_on_image(frametimes: list[float]) -> None:
     draw_frame_graph(painter, graph_geometry(frametimes, flags, RECT))
     painter.end()
     assert image.pixel(100, 60) != 0  # background filled
+
+
+def _paint(geometry: GraphGeometry, colors: GraphColors) -> QImage:
+    image = QImage(160, 120, QImage.Format.Format_ARGB32)
+    image.fill(0)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    draw_frame_graph(painter, geometry, colors)
+    painter.end()
+    return image
+
+
+def _pure_blue_on_segment(image: QImage, geometry: GraphGeometry) -> tuple[int, int] | None:
+    (x0, y0), (x1, y1) = geometry.points
+    for step in range(41):
+        t = step / 40
+        x = round(x0 + (x1 - x0) * t)
+        y = round(y0 + (y1 - y0) * t)
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                px, py = x + dx, y + dy
+                if not (0 <= px < image.width() and 0 <= py < image.height()):
+                    continue
+                color = image.pixelColor(px, py)
+                if (color.red(), color.green(), color.blue(), color.alpha()) == (0, 0, 255, 255):
+                    return px, py
+    return None
+
+
+def test_bad_segment_uses_palette_bad_color() -> None:
+    _app = QApplication.instance() or QApplication([])
+    rect = Rect(0.0, 0.0, 100.0, 80.0)
+    geometry = graph_geometry([40.0, 80.0], [False, False], rect, frames=2)
+    assert geometry.tones == (Tone.BAD, Tone.BAD)
+    blue = replace(DEFAULT_GRAPH_COLORS, bad=QColor(0, 0, 255))
+    painted = _paint(geometry, blue)
+    spot = _pure_blue_on_segment(painted, geometry)
+    assert spot is not None
+    default = _paint(geometry, DEFAULT_GRAPH_COLORS).pixelColor(*spot)
+    assert (default.red(), default.green(), default.blue()) != (0, 0, 255)
+
+
+def test_bars_use_a_custom_bad_color_and_hidden_reference_does_not_throw() -> None:
+    _app = QApplication.instance() or QApplication([])
+    rect = Rect(0.0, 0.0, 100.0, 80.0)
+    geometry = graph_geometry([80.0], [False], rect, frames=2)
+    assert geometry.tones == (Tone.BAD,)
+    blue = replace(DEFAULT_GRAPH_COLORS, bad=QColor(0, 0, 255))
+    image = QImage(160, 120, QImage.Format.Format_ARGB32)
+    image.fill(0)
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    draw_frame_graph(
+        painter,
+        geometry,
+        blue,
+        style=GraphStyle.BARS,
+        show_reference=False,
+        show_stutter_marks=False,
+    )
+    painter.end()
+    found = any(
+        image.pixelColor(x, y).getRgb() == (0, 0, 255, 255)
+        for y in range(image.height())
+        for x in range(image.width())
+    )
+    assert found
+    # The default line call stays valid with the reference switched off.
+    painter = QPainter(image)
+    draw_frame_graph(painter, geometry, show_reference=False)
+    painter.end()
+
+
+def test_default_graph_colors_match_peeky() -> None:
+    assert DEFAULT_GRAPH_COLORS.good.getRgb() == (120, 200, 160, 255)
+    assert DEFAULT_GRAPH_COLORS.warn.getRgb() == (235, 200, 90, 255)
+    assert DEFAULT_GRAPH_COLORS.bad.getRgb() == (240, 80, 80, 255)
+    assert DEFAULT_GRAPH_COLORS.reference.getRgb() == (200, 205, 215, 90)
+    assert DEFAULT_GRAPH_COLORS.fill.getRgb() == (255, 255, 255, 14)
+    assert DEFAULT_GRAPH_COLORS.stutter.getRgb() == DEFAULT_GRAPH_COLORS.bad.getRgb()
 
 
 def test_graph_length_parameter() -> None:

@@ -4,7 +4,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -390,6 +391,27 @@ def test_hint_bubble_grows_the_window_and_hides_after_four_seconds(
     assert updates == [1]
 
 
+def test_level_change_repaints_when_the_string_stays(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    current = [SensorSnapshot(gpu_temp_c=79.6, timestamp=1.0)]
+    overlay = OverlayWindow(
+        snapshot_source=lambda: current[0],
+        clock=lambda: 1.0,
+        settings=Settings(hints_enabled=False),
+        monitor_provider=no_monitor,
+    )
+    assert "80 °C" in overlay.text.rows[1].value
+    updates: list[int] = []
+    monkeypatch.setattr(overlay, "update", lambda: updates.append(1))
+    overlay.refresh()
+    assert updates == []
+    current[0] = SensorSnapshot(gpu_temp_c=80.4, timestamp=1.0)
+    overlay.refresh()
+    assert "80 °C" in overlay.text.rows[1].value
+    assert updates == [1]
+
+
 def test_stale_temperature_does_not_hint(app: QApplication) -> None:
     snapshot = SensorSnapshot(gpu_temp_c=100.0, timestamp=0.0)
     overlay = OverlayWindow(
@@ -418,3 +440,52 @@ def test_monitor_timer_runs_twice_per_second(app: QApplication) -> None:
     overlay = OverlayWindow()
     assert overlay._monitor_timer.interval() == 500
     assert overlay._monitor_timer.isActive()
+
+
+def _wheel(overlay: OverlayWindow, notch: int, ctrl: bool = True) -> None:
+    modifiers = Qt.KeyboardModifier.ControlModifier if ctrl else Qt.KeyboardModifier.NoModifier
+    event = QWheelEvent(
+        QPointF(5, 5),
+        QPointF(5, 5),
+        QPoint(0, 0),
+        QPoint(0, notch),
+        Qt.MouseButton.NoButton,
+        modifiers,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    overlay.wheelEvent(event)
+
+
+def test_ctrl_wheel_scales_now_and_reports_after_500_ms(app: QApplication) -> None:
+    overlay = OverlayWindow(settings=Settings(click_through=False), monitor_provider=no_monitor)
+    width = overlay.width()
+    seen: list[int] = []
+    overlay.scale_changed.connect(seen.append)
+    _wheel(overlay, 120)
+    _wheel(overlay, 120)
+    assert overlay.settings.scale_percent == 110
+    assert overlay.width() > width
+    assert seen == []
+    assert overlay._scale_timer.isSingleShot()
+    assert overlay._scale_timer.interval() == 500
+    assert overlay._scale_timer.isActive()
+    overlay._scale_timer.timeout.emit()
+    assert seen == [110]
+
+
+def test_wheel_collects_half_notches_and_needs_ctrl(app: QApplication) -> None:
+    overlay = OverlayWindow(settings=Settings(click_through=False), monitor_provider=no_monitor)
+    _wheel(overlay, 120, ctrl=False)
+    assert overlay.settings.scale_percent == 100
+    _wheel(overlay, -60)
+    assert overlay.settings.scale_percent == 100
+    _wheel(overlay, -60)
+    assert overlay.settings.scale_percent == 95
+
+
+def test_wheel_does_nothing_while_click_through(app: QApplication) -> None:
+    overlay = OverlayWindow(settings=Settings(click_through=True), monitor_provider=no_monitor)
+    _wheel(overlay, 120)
+    assert overlay.settings.scale_percent == 100
+    assert not overlay._scale_timer.isActive()

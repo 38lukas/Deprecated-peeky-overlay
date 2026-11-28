@@ -8,21 +8,26 @@ Layouts:
 * **Nur FPS**: process name and FPS number.
 * **Kompakt**: process name, FPS, 1%-Low and GPU temperature.
 * **Standard**: everything (process, FPS, graph, lows, stutters, limit, PC latency, GPU
-  name, sensor rows), filtered by the ``MetricToggles`` checkboxes.
+  name, sensor rows), filtered by the ``MetricToggles`` checkboxes and ordered by
+  ``standard_keys``.
 * **Benchmark**: process name and three big numbers: FPS, 1%-Low, 0,1%-Low. No graph and
   no sensor rows, so the numbers stay readable on recordings and from a distance.
+* **Leiste**: the same checked, ordered ids as Standard, drawn in one line. The graph
+  toggle is a sparkline, not a text row.
 
-The checkboxes only filter "Standard"; the other layouts are fixed presets. The process
-name has no checkbox: it tells which game is being measured.
+The checkboxes filter "Standard" and "Leiste". The other layouts are fixed presets and
+ignore ``order``. The process name has no checkbox: it stays first and is not an id.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from peeky.overlay.style import standard_keys
 from peeky.overlay.text import OverlayRow, OverlayText
-from peeky.settings import Layout, MetricToggles
+from peeky.overlay.thresholds import Level
+from peeky.settings import METRIC_IDS, Layout, MetricToggles
 
 FRAME_ROW_KEYS = ("low_1", "low_01", "stutter", "bound", "pc_latency")
 SENSOR_ROW_KEYS = ("cpu", "gpu", "vram", "ram")
@@ -40,9 +45,24 @@ class LayoutPlan:
     frame_rows: tuple[str, ...] = ()
     gpu_name: bool = False
     sensor_rows: tuple[str, ...] = ()
+    bar: bool = False  # one line; the graph toggle is a sparkline beside it
+    # Paint order for Standard and Bar. Empty keeps the old section order
+    # (countdown, summary, and the fixed presets).
+    order: tuple[str, ...] = ()
 
 
-def layout_plan(layout: Layout, toggles: MetricToggles) -> LayoutPlan:
+def layout_plan(
+    layout: Layout,
+    toggles: MetricToggles,
+    order: Sequence[str] = METRIC_IDS,
+) -> LayoutPlan:
+    """What ``layout`` shows.
+
+    FPS only, Compact and Benchmark ignore ``order`` and the checkboxes. Standard
+    and Bar keep ``standard_keys(order, toggles)``. The default ``METRIC_IDS``
+    order is today's row order. An empty ``order`` field is not used here: those
+    two layouts always store the checked ids.
+    """
     match layout:
         case Layout.FPS_ONLY:
             return LayoutPlan()
@@ -50,14 +70,23 @@ def layout_plan(layout: Layout, toggles: MetricToggles) -> LayoutPlan:
             return LayoutPlan(frame_rows=("low_1", "gpu_temp"))
         case Layout.BENCHMARK:
             return LayoutPlan(big=True, big_rows=("low_1", "low_01"))
+        case Layout.BAR:
+            return _checked_plan(toggles, order, bar=True)
         case _:
-            return LayoutPlan(
-                fps=toggles.fps,
-                graph=toggles.graph,
-                frame_rows=tuple(k for k in FRAME_ROW_KEYS if getattr(toggles, k)),
-                gpu_name=toggles.gpu_name,
-                sensor_rows=tuple(k for k in SENSOR_ROW_KEYS if getattr(toggles, k)),
-            )
+            return _checked_plan(toggles, order, bar=False)
+
+
+def _checked_plan(toggles: MetricToggles, order: Sequence[str], *, bar: bool) -> LayoutPlan:
+    keys = standard_keys(order, toggles.model_dump())
+    return LayoutPlan(
+        fps="fps" in keys,
+        graph="graph" in keys,
+        frame_rows=tuple(key for key in keys if key in FRAME_ROW_KEYS),
+        gpu_name="gpu_name" in keys,
+        sensor_rows=tuple(key for key in keys if key in SENSOR_ROW_KEYS),
+        bar=bar,
+        order=keys,
+    )
 
 
 # Temporary plans while a benchmark banner is showing. The saved layout is not changed.
@@ -83,6 +112,9 @@ class TileContent:
     sensor_rows: tuple[OverlayRow, ...]
     status: str | None = None  # line under the process name
     fps_unit: str = "FPS"  # "" draws the big number with no unit
+    bar: bool = False  # one line of the ordered metrics, sparkline on the right
+    order: tuple[str, ...] = ()  # empty: old section order (countdown and summary)
+    fps_level: Level | None = None
 
 
 def pick_rows(rows: Iterable[OverlayRow], keys: tuple[str, ...]) -> tuple[OverlayRow, ...]:
@@ -105,6 +137,9 @@ def tile_content(text: OverlayText, plan: LayoutPlan) -> TileContent:
         sensor_rows=pick_rows(pool, plan.sensor_rows),
         status=text.status,
         fps_unit=text.fps_unit,
+        bar=plan.bar,
+        order=plan.order,
+        fps_level=text.fps_level,
     )
 
 
@@ -157,6 +192,25 @@ def scaled(value: float, scale_percent: int) -> int:
     """``value`` × ``scale_percent`` / 100, rounded; never below 1 for a positive value."""
     result = round(value * scale_percent / 100)
     return max(result, 1) if value > 0 else result
+
+
+SCALE_MIN = 75
+SCALE_MAX = 200
+SCALE_STEP = 5
+
+
+def stepped_scale(scale_percent: int, steps: int) -> int:
+    """Scale after ``steps`` wheel notches (negative shrinks), in 5-% steps, kept in 75–200.
+
+    An off-grid value snaps to the 5-% grid in the direction of the turn.
+    """
+    if steps == 0:
+        return scale_percent
+    if steps > 0:
+        base = scale_percent // SCALE_STEP * SCALE_STEP
+    else:
+        base = -(-scale_percent // SCALE_STEP) * SCALE_STEP
+    return max(SCALE_MIN, min(SCALE_MAX, base + steps * SCALE_STEP))
 
 
 def tile_metrics(scale_percent: int = 100) -> TileMetrics:

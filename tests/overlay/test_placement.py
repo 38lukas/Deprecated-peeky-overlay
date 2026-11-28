@@ -36,6 +36,17 @@ def test_tile_larger_than_screen_sticks_to_origin() -> None:
     assert tile_position(PixelRect(100, 50, 200, 200), TILE, Corner.BOTTOM_RIGHT, 0) == (100, 50)
 
 
+def test_wide_bar_is_clamped_inside_the_screen() -> None:
+    """A bar wider than the screen keeps the top-left on the screen. No new rule."""
+    screen = PixelRect(10, 20, 1920, 1080)
+    bar = (4000, 36)
+    x, y = tile_position(screen, bar, Corner.TOP_RIGHT, 80)
+    assert (x, y) == (screen.x, screen.y + 80)
+    assert y + bar[1] <= screen.y + screen.h
+    bottom = tile_position(screen, bar, Corner.BOTTOM_RIGHT, 0)
+    assert bottom == (screen.x, screen.y + screen.h - bar[1])
+
+
 def test_free_position_overrides_corner() -> None:
     free = FreePosition(x=0.5, y=1.0)
     assert tile_position(SCREEN, TILE, Corner.TOP_LEFT, 24, free) == (820, 780)
