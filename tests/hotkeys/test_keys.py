@@ -36,12 +36,20 @@ def test_labels_are_german() -> None:
     assert key_label(MOD_ALT, 0x41) == "Alt+A"
 
 
-def test_only_m4_actions_are_active() -> None:
+def test_record_and_benchmark_are_active() -> None:
     assert {h.action for h in ACTIVE_HOTKEYS} == {
         HotkeyAction.TOGGLE_OVERLAY,
         HotkeyAction.TOGGLE_CLICK_THROUGH,
         HotkeyAction.OPEN_SETTINGS,
+        HotkeyAction.RECORD,
+        HotkeyAction.BENCHMARK,
     }
+    record = by_action(HotkeyAction.RECORD)
+    benchmark = by_action(HotkeyAction.BENCHMARK)
+    assert record.active is True
+    assert record.description == "Aufnahme starten/stoppen"
+    assert benchmark.active is True
+    assert benchmark.description == "Benchmark starten"
 
 
 def test_ids_are_unique_and_map_back() -> None:

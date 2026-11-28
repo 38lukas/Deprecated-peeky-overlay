@@ -1,8 +1,8 @@
-"""The hotkey table (M4.2). Pure: no Win32, no Qt.
+"""The hotkey table (M4.2, M5.4). Pure: no Win32, no Qt.
 
 All hotkeys use Ctrl+Shift. Settings sit on F8, not F12: Windows reserves F12 for the
-debugger. Recording (F11) and benchmark (F7) belong to M5; they are listed for the
-settings dialog's hint list but not registered yet, so they block no other program's keys.
+debugger. All five keys are active: F9 shows the overlay, F10 toggles click-through,
+F11 starts and stops a recording, F8 opens settings, F7 starts a benchmark.
 """
 
 from __future__ import annotations
@@ -58,9 +58,9 @@ class Hotkey:
 HOTKEYS: tuple[Hotkey, ...] = (
     Hotkey(HotkeyAction.TOGGLE_OVERLAY, VK_F9, "Overlay ein/aus"),
     Hotkey(HotkeyAction.TOGGLE_CLICK_THROUGH, VK_F10, "Klicks durchlassen ein/aus"),
-    Hotkey(HotkeyAction.RECORD, VK_F11, "Aufnahme starten/stoppen (ab M5)", active=False),
+    Hotkey(HotkeyAction.RECORD, VK_F11, "Aufnahme starten/stoppen"),
     Hotkey(HotkeyAction.OPEN_SETTINGS, VK_F8, "Einstellungen"),
-    Hotkey(HotkeyAction.BENCHMARK, VK_F7, "Benchmark (ab M5)", active=False),
+    Hotkey(HotkeyAction.BENCHMARK, VK_F7, "Benchmark starten"),
 )
 
 ACTIVE_HOTKEYS: tuple[Hotkey, ...] = tuple(h for h in HOTKEYS if h.active)

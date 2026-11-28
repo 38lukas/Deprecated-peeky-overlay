@@ -2,6 +2,8 @@
 
 A QTimer (``Settings.refresh_hz``, default 20 Hz) pulls the newest sensor snapshot and
 frames and repaints only when the text changed or new frames arrived for a visible graph.
+The same tick asks the optional benchmark banner and may draw the countdown, a status
+line or the session summary. That layout is temporary: the saved plan stays put.
 No Qt signal per frame or per sensor reading. ``FrameState`` computes the frame values,
 ``layouts`` decides what the layout shows, ``tile`` measures and paints it.
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Protocol
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
@@ -28,10 +31,26 @@ from peeky.display import MonitorArea, PixelRect, ScreenInfo, match_screen, plac
 from peeky.display.monitor import monitor_area
 from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot
 from peeky.overlay.frame_state import FrameState
-from peeky.overlay.layouts import TileContent, layout_plan, tile_content, tile_metrics
+from peeky.overlay.layouts import (
+    COUNTDOWN_PLAN,
+    SUMMARY_PLAN,
+    LayoutPlan,
+    TileContent,
+    layout_plan,
+    tile_content,
+    tile_metrics,
+)
 from peeky.overlay.placement import free_position_from, tile_position
-from peeky.overlay.text import FrameStats, OverlayText, overlay_text
+from peeky.overlay.text import (
+    FrameStats,
+    OverlayText,
+    countdown_text,
+    overlay_text,
+    recording_status,
+    summary_text,
+)
 from peeky.overlay.tile import TileStyle
+from peeky.recording.benchmark import BenchmarkBanner, Phase
 from peeky.settings import FreePosition, Settings
 
 MONITOR_CHECK_MS = 500
@@ -77,6 +96,7 @@ class OverlayWindow(QWidget):
         clock: Callable[[], float] = time.monotonic,
         settings: Settings | None = None,
         monitor_provider: Callable[[int], MonitorArea | None] = monitor_area,
+        banner_source: Callable[[float], BenchmarkBanner | None] | None = None,
     ) -> None:
         """``clock`` must be the clock that stamps snapshots and frames (``time.monotonic``).
 
@@ -93,6 +113,7 @@ class OverlayWindow(QWidget):
         self._frame_source = frame_source
         self._clock = clock
         self._monitor_provider = monitor_provider
+        self._banner_source = banner_source
         self._settings = settings or Settings()
         # Frame state, touched only by the UI timer.
         self._frame_state = FrameState(self._settings.graph_frames, self._settings.refresh_hz)
@@ -131,6 +152,10 @@ class OverlayWindow(QWidget):
         return bool(self.windowFlags() & Qt.WindowType.WindowTransparentForInput)
 
     # --- settings -------------------------------------------------------------------
+
+    def set_banner_source(self, source: Callable[[float], BenchmarkBanner | None] | None) -> None:
+        """Asked on every refresh with the overlay clock. ``None`` clears the benchmark."""
+        self._banner_source = source
 
     def apply_settings(self, settings: Settings) -> None:
         """Apply all display settings at once, including visibility. Takes effect now."""
@@ -177,20 +202,42 @@ class OverlayWindow(QWidget):
     def refresh(self) -> None:
         """Pull the newest data; repaint if the text changed or the graph got new frames."""
         hwnd_before = self._target_hwnd
-        text = self._current_text()
+        now = self._clock()
+        banner = self._banner_source(now) if self._banner_source is not None else None
+        text, plan = self._with_banner(banner, self._current_text(now))
         if self._target_hwnd != hwnd_before:
             self.check_monitor()
-        new_frames = self._new_frames and self._plan.graph
+        new_frames = self._new_frames and plan.graph
         if text == self._text and not new_frames:
             return
         self._text = text
-        self._content = tile_content(text, self._plan)
+        self._content = tile_content(text, plan)
         if self._style.height(self._content) != self.height():
             self._resize()
         self.update()
 
-    def _current_text(self) -> OverlayText:
-        now = self._clock()
+    def _with_banner(
+        self, banner: BenchmarkBanner | None, live: OverlayText
+    ) -> tuple[OverlayText, LayoutPlan]:
+        """Live text plus the saved plan, or the temporary benchmark view.
+
+        The saved plan (``self._plan``) is not replaced, so the next idle refresh
+        draws the user's layout again.
+        """
+        if banner is None or banner.phase is Phase.IDLE:
+            return live, self._plan
+        if banner.phase is Phase.COUNTDOWN and banner.countdown is not None:
+            return countdown_text(banner.countdown), COUNTDOWN_PLAN
+        if banner.phase is Phase.RECORDING:
+            remaining = 0.0 if banner.remaining_s is None else banner.remaining_s
+            return replace(live, status=recording_status(remaining)), self._plan
+        if banner.phase is Phase.SUMMARY and banner.summary is not None:
+            return summary_text(banner.summary), SUMMARY_PLAN
+        return live, self._plan
+
+    def _current_text(self, now: float | None = None) -> OverlayText:
+        if now is None:
+            now = self._clock()
         process: str | None = None
         fps: float | None = None
         stats: FrameStats | None = None

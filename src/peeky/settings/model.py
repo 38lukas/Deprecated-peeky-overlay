@@ -95,6 +95,7 @@ class Settings(_Model):
     pinned_process: str | None = None
     meme_mode: bool = False
     hints_enabled: bool = True
+    benchmark_seconds: int = Field(default=60, ge=10, le=600)
     first_run_done: bool = False
 
     @field_validator("pinned_process", mode="before")

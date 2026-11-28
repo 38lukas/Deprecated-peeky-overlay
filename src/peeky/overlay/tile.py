@@ -3,7 +3,7 @@
 ``TileStyle`` holds the fonts for one scale; ``height`` and ``paint`` walk the same
 sections in the same order, so the measured height always fits what is painted:
 
-1. header: process name, FPS number (big in "Benchmark")
+1. header: process name, optional status line, FPS number (big in "Benchmark")
 2. big rows (Benchmark: 1%-Low, 0,1%-Low as big numbers)
 3. frametime graph
 4. frame rows (lows, stutters, limit, latency; "Kompakt": 1%-Low, GPU-Temp)
@@ -63,6 +63,8 @@ class TileStyle:
         header = 0
         if c.process is not None:
             header += QFontMetrics(self.process_font).height()
+        if c.status is not None:
+            header += QFontMetrics(self.row_font).height()
         if c.fps is not None:
             header += QFontMetrics(self.big_fps_font if c.big else self.fps_font).height()
         big = len(c.big_rows) * QFontMetrics(self.big_row_font).height()
@@ -111,9 +113,11 @@ class TileStyle:
         def header(y: int) -> int:
             if c.process is not None:
                 y = self._draw_line(painter, x, y, inner, c.process, self.process_font)
+            if c.status is not None:
+                y = self._draw_line(painter, x, y, inner, c.status, self.row_font)
             if c.fps is not None:
                 font = self.big_fps_font if c.big else self.fps_font
-                y = self._draw_big(painter, x, y, c.fps, "FPS", font)
+                y = self._draw_big(painter, x, y, c.fps, c.fps_unit, font)
             return y
 
         def big_rows(y: int) -> int:
@@ -138,7 +142,7 @@ class TileStyle:
             return self._draw_rows(painter, x, y, inner, c.sensor_rows, m.label_width)
 
         parts: list[tuple[bool, Callable[[int], int]]] = [
-            (c.process is not None or c.fps is not None, header),
+            (c.process is not None or c.status is not None or c.fps is not None, header),
             (bool(c.big_rows), big_rows),
             (c.graph, graph_part),
             (bool(c.frame_rows), frame_rows),
@@ -163,9 +167,10 @@ class TileStyle:
         painter.setFont(font)
         painter.setPen(TILE_TEXT)
         painter.drawText(x, baseline, value)
-        painter.setFont(self.unit_font)
-        painter.setPen(TILE_LABEL)
-        painter.drawText(x + metrics.horizontalAdvance(value) + self.m.unit_gap, baseline, unit)
+        if unit:
+            painter.setFont(self.unit_font)
+            painter.setPen(TILE_LABEL)
+            painter.drawText(x + metrics.horizontalAdvance(value) + self.m.unit_gap, baseline, unit)
         return y + metrics.height()
 
     def _draw_rows(

@@ -29,6 +29,9 @@ class FakeActions:
     def open_settings(self) -> None:
         self.calls.append("open_settings")
 
+    def open_sessions(self) -> None:
+        self.calls.append("open_sessions")
+
     def quit(self) -> None:
         self.calls.append("quit")
 
@@ -52,14 +55,27 @@ def test_menu_texts_are_german_and_call_the_controller(app: QApplication) -> Non
     actions = FakeActions()
     tray = PeekyTray(actions)
     texts = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
-    assert texts == ["Overlay anzeigen", "Klicks durchlassen", "Einstellungen…", "Beenden"]
+    assert texts == [
+        "Overlay anzeigen",
+        "Klicks durchlassen",
+        "Einstellungen…",
+        "Sessions…",
+        "Beenden",
+    ]
     assert tray.icon.toolTip() == "Peeky"
 
     tray.overlay_action.trigger()
     tray.click_through_action.trigger()
     tray.settings_action.trigger()
+    tray.sessions_action.trigger()
     tray.quit_action.trigger()
-    assert actions.calls == ["toggle_overlay", "toggle_click_through", "open_settings", "quit"]
+    assert actions.calls == [
+        "toggle_overlay",
+        "toggle_click_through",
+        "open_settings",
+        "open_sessions",
+        "quit",
+    ]
 
 
 def test_sync_sets_check_marks_from_settings(app: QApplication) -> None:

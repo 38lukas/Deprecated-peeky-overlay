@@ -1,7 +1,8 @@
 """Text formatting for the overlay (pure, no Qt).
 
 Missing values are shown as "—", never as 0. Numbers use German notation (decimal
-comma, space before the unit).
+comma, space before the unit). The benchmark countdown, the recording status line and
+the session summary are built here; the summary numbers come from ``metrics.summarize``.
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from peeky.metrics import BoundState, SensorSnapshot
+from peeky.metrics import BoundState, SensorSnapshot, Summary, format_session_time
 
 MISSING = "—"
 
@@ -136,11 +137,13 @@ class OverlayText:
     """Everything the tile shows, already as text."""
 
     process: str  # target process name, "Peeky" while there is none
-    fps: str  # number only; the window draws the unit "FPS" next to it
+    fps: str  # number only; the window draws ``fps_unit`` next to it
     gpu_name: str
     rows: tuple[OverlayRow, ...]  # sensor rows under the GPU name
     frame_rows: tuple[OverlayRow, ...] = ()  # lows, stutters, limit, latency (M3.5)
     gpu_temp: OverlayRow = OverlayRow("GPU-Temp", MISSING, "gpu_temp")  # "Kompakt" (M4.4)
+    status: str | None = None  # one line under the process name; None keeps the old height
+    fps_unit: str = "FPS"  # drawn next to the big number; "" draws none
 
 
 def is_stale(snapshot: SensorSnapshot, now: float, stale_after_s: float = STALE_AFTER_S) -> bool:
@@ -185,3 +188,57 @@ def overlay_text(
             OverlayRow("RAM", fmt_used_total_gb(s.ram_used_gb, s.ram_total_gb), "ram"),
         ),
     )
+
+
+def recording_status(remaining_s: float) -> str:
+    """ "Benchmark · noch {n} s" where n = max(1, ceil(remaining_s)). 60.0 -> 60, 0.1 -> 1."""
+    seconds = max(1, math.ceil(remaining_s))
+    return f"Benchmark · noch {seconds} s"
+
+
+def countdown_text(digit: int) -> OverlayText:
+    """Countdown tile: process "Benchmark", the digit as FPS, no unit, one "Start" row."""
+    return OverlayText(
+        process="Benchmark",
+        fps=str(digit),
+        gpu_name=MISSING,
+        rows=(),
+        frame_rows=(OverlayRow("Start", f"in {digit} s", "benchmark"),),
+        fps_unit="",
+    )
+
+
+def summary_text(summary: Summary) -> OverlayText:
+    """Session summary as overlay text. The same ``Summary`` the evaluation dialog uses."""
+    duration = MISSING if summary.duration_s is None else format_session_time(summary.duration_s)
+    rows = [
+        OverlayRow("1%-Low", fmt_fps(summary.one_percent_low), "low_1"),
+        OverlayRow("0,1%-Low", fmt_fps(summary.point_one_percent_low), "low_01"),
+        OverlayRow("Dauer", duration, "duration"),
+        OverlayRow("Stotterer", _fmt_stutter_rate(summary.stutters_per_minute), "stutter"),
+    ]
+    bounds = summary.bounds
+    if bounds is not None:
+        gpu = fmt_percent(bounds.gpu * 100)
+        cpu = fmt_percent(bounds.cpu * 100)
+        rows.append(OverlayRow("Limit", f"GPU {gpu}  CPU {cpu}", "bounds"))
+    rows.append(OverlayRow("GPU max", fmt_temp(summary.max_gpu_temp_c), "gpu_max"))
+    rows.append(OverlayRow("CPU max", fmt_temp(summary.max_cpu_temp_c), "cpu_max"))
+    return OverlayText(
+        process="Benchmark",
+        fps=fmt_fps(summary.avg_fps),
+        gpu_name=MISSING,
+        rows=(),
+        frame_rows=tuple(rows),
+        fps_unit="FPS",
+    )
+
+
+def _fmt_stutter_rate(value: float | None) -> str:
+    """Stutters per minute: "—" if missing, "{n}/min" near an integer, else one decimal."""
+    if value is None or not math.isfinite(value):
+        return MISSING
+    nearest = round(value)
+    if abs(value - nearest) <= 0.05:
+        return f"{int(nearest)}/min"
+    return f"{value:.1f}/min".replace(".", ",")

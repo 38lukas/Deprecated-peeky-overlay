@@ -28,6 +28,7 @@ def test_defaults_match_plan() -> None:
     assert s.pinned_process is None
     assert s.meme_mode is False
     assert s.hints_enabled is True
+    assert s.benchmark_seconds == 60
     assert s.first_run_done is False
     assert all(MetricToggles().model_dump().values())
 
@@ -47,6 +48,8 @@ def test_layout_labels_are_german() -> None:
         ("graph_frames", 10),
         ("sensor_interval_ms", 100),
         ("refresh_hz", 120),
+        ("benchmark_seconds", 9),
+        ("benchmark_seconds", 601),
         ("corner", "middle"),
         ("layout", "huge"),
     ],

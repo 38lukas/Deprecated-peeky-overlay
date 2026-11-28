@@ -169,10 +169,24 @@ def test_ok_does_not_undo_a_hotkey_pressed_meanwhile(app: QApplication) -> None:
     assert controller.applied[-1].overlay_visible is False
 
 
+def test_benchmark_duration_is_saved(app: QApplication) -> None:
+    controller = FakeController(Settings(benchmark_seconds=120))
+    dialog = SettingsDialog(controller)
+    dialog.show()
+    assert dialog.benchmark_spin.value() == 120
+    assert dialog.benchmark_spin.suffix() == " s"
+    assert (dialog.benchmark_spin.minimum(), dialog.benchmark_spin.maximum()) == (10, 600)
+    labels = {label.text() for label in dialog.findChildren(QLabel)}
+    assert "Benchmark-Dauer:" in labels
+    dialog.benchmark_spin.setValue(90)
+    dialog.buttons.button(Button.Ok).click()
+    assert controller.applied[-1].benchmark_seconds == 90
+
+
 def test_hotkey_list_and_layout_hint_are_shown(app: QApplication) -> None:
     dialog = SettingsDialog(FakeController())
     texts = {label.text() for label in dialog.findChildren(QLabel)}
-    assert {"Strg+Umschalt+F8", "Einstellungen", "Benchmark (ab M5)"} <= texts
+    assert {"Strg+Umschalt+F8", "Einstellungen", "Benchmark starten"} <= texts
     assert any("„Standard“" in text for text in texts)  # checkboxes only act there
 
 

@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from loguru import logger
 
 from peeky.capture.presentmon import PresentMonProcess
-from peeky.capture.router import CaptureStatus, FrameRouter
+from peeky.capture.router import CaptureStatus, FrameRouter, FrameSink
 from peeky.capture.target import TargetSelector
 from peeky.metrics import FrameSample, RingBuffer
 from peeky.sensors.system import ForegroundProcess, foreground_process
@@ -30,12 +30,18 @@ class FrameCapture:
         command: Sequence[str] | None = None,
         foreground: Callable[[], ForegroundProcess | None] = foreground_process,
         foreground_interval_s: float = FOREGROUND_INTERVAL_S,
+        frame_sink: FrameSink | None = None,
     ) -> None:
-        """``command`` and ``foreground`` replace PresentMon and Windows in tests."""
+        """``command`` and ``foreground`` replace PresentMon and Windows in tests.
+
+        ``frame_sink`` receives each frame that is appended to the ring (recording, M5.2).
+        """
         self.ring: RingBuffer[FrameSample] = RingBuffer(FRAME_HISTORY)
         pinned_name = _clean_name(pinned_name)
         self._pinned_name = pinned_name
-        self._router = FrameRouter(self.ring, TargetSelector(os.getpid(), pinned_name))
+        self._router = FrameRouter(
+            self.ring, TargetSelector(os.getpid(), pinned_name), sink=frame_sink
+        )
         self._presentmon = PresentMonProcess(self._router.on_row, command=command)
         self._foreground = foreground
         self._interval_s = foreground_interval_s

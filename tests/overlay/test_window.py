@@ -10,9 +10,10 @@ from PySide6.QtWidgets import QApplication
 
 from peeky.capture.router import CaptureStatus
 from peeky.display import MonitorArea, PixelRect
-from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot
+from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot, Summary
 from peeky.overlay import OverlayWindow
 from peeky.overlay.placement import free_position_from, tile_position
+from peeky.recording import BenchmarkBanner, Phase
 from peeky.settings import Corner, FreePosition, Layout, MetricToggles, Settings
 
 
@@ -66,6 +67,47 @@ def test_overlay_shows_process_and_fps_then_dash_after_one_second(app: QApplicat
     overlay.refresh()
     assert (overlay.text.process, overlay.text.fps) == ("Game.exe", "—")
     assert not overlay.grab().isNull()
+
+
+def test_banner_countdown_summary_recording_then_live_again(app: QApplication) -> None:
+    frames = FakeFrames()
+    frames.state = CaptureStatus("Game.exe", None)
+    shown: list[BenchmarkBanner | None] = [BenchmarkBanner(Phase.COUNTDOWN, countdown=3)]
+    overlay = OverlayWindow(frame_source=frames, banner_source=lambda _now: shown[0])
+    overlay.refresh()
+    assert overlay.text.process == "Benchmark"
+    assert overlay.text.fps == "3"
+    assert overlay.content.graph is False
+    assert overlay._plan.graph is True  # the saved layout is not replaced
+
+    shown[0] = BenchmarkBanner(
+        Phase.SUMMARY,
+        summary=Summary(
+            duration_s=60.0,
+            avg_fps=100.0,
+            one_percent_low=90.0,
+            point_one_percent_low=None,
+            stutters_per_minute=0.0,
+            bounds=None,
+            max_gpu_temp_c=70.0,
+            max_cpu_temp_c=None,
+        ),
+    )
+    overlay.refresh()
+    assert overlay.text.process == "Benchmark"
+    assert overlay.text.fps == "100"
+
+    shown[0] = BenchmarkBanner(Phase.RECORDING, remaining_s=60.0)
+    overlay.refresh()
+    assert overlay.text.status == "Benchmark · noch 60 s"
+    assert overlay.content.status == "Benchmark · noch 60 s"
+    assert overlay.text.process == "Game.exe"
+
+    shown[0] = None
+    overlay.refresh()
+    assert overlay.text.process == "Game.exe"
+    assert overlay.text.status is None
+    assert overlay.content.graph is True
 
 
 def _rows(overlay: OverlayWindow) -> dict[str, str]:

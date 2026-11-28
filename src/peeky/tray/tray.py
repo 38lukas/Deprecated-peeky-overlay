@@ -1,8 +1,8 @@
-"""Tray icon with its menu (M4.3). Without a taskbar entry this is the normal way to quit.
+"""Tray icon with its menu (M4.3, sessions in M5.5).
 
-The menu only calls the ``TrayActions`` (the ``AppController``); ``sync`` puts the check
-marks in line with the settings, also after a hotkey changed them. Sessions (M5) and the
-display check (M8) join the menu with their milestones.
+Without a taskbar entry this is the normal way to quit. The menu only calls the
+``TrayActions`` (the ``AppController``); ``sync`` puts the check marks in line with the
+settings, also after a hotkey changed them. The display check (M8) joins the menu later.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ class TrayActions(Protocol):
     def toggle_overlay(self) -> None: ...
     def toggle_click_through(self) -> None: ...
     def open_settings(self) -> None: ...
+    def open_sessions(self) -> None: ...
     def quit(self) -> None: ...
 
 
@@ -43,6 +44,8 @@ class PeekyTray:
         )
         self.settings_action = QAction("Einstellungen…", self.menu)
         self.settings_action.triggered.connect(lambda _checked=False: actions.open_settings())
+        self.sessions_action = QAction("Sessions…", self.menu)
+        self.sessions_action.triggered.connect(lambda _checked=False: actions.open_sessions())
         self.quit_action = QAction("Beenden", self.menu)
         self.quit_action.triggered.connect(lambda _checked=False: actions.quit())
 
@@ -50,6 +53,7 @@ class PeekyTray:
         self.menu.addAction(self.click_through_action)
         self.menu.addSeparator()
         self.menu.addAction(self.settings_action)
+        self.menu.addAction(self.sessions_action)
         self.menu.addSeparator()
         self.menu.addAction(self.quit_action)
         self.menu.setToolTipsVisible(True)

@@ -43,7 +43,7 @@ PresentMon und die Sensoren laufen neben der Oberfläche. Der Qt-Thread rechnet 
 | M2 | FPS live | FPS und Spielname eines laufenden Spiels | ✅ erledigt (2026-11-26) |
 | M3 | Frametimes | Graph, 1%- und 0,1%-Low, CPU-/GPU-Limit | umgesetzt, Prüfung im Spiel offen |
 | M4 | Bedienung | Tastenkürzel, Einstellungen, Tray-Symbol, Layouts | umgesetzt, Prüfung offen |
-| M5 | Sessions & Benchmark | Aufnahmen, Auswertung, 60-s-Benchmark, CSV-Export | 2 Abende |
+| M5 | Sessions & Benchmark | Aufnahmen, Auswertung, 60-s-Benchmark, CSV-Export | umgesetzt, Prüfung im Spiel offen |
 | M6 | Release v0.1 | `Peeky.exe` und fertige README | 1 Abend |
 | M7 | Gaming-Extras | Psst-Hinweise, Throttling, Profile, Meme-Modus, Autostart | 2–3 Abende |
 | M8 | Anzeige-Check | Echte Hz, Randlos erzwingen, VSync- und Vollbild-Hinweis | 1–2 Abende |
@@ -71,15 +71,15 @@ Jedes Modul ist ein **Ordner** unter `src/peeky/`, auch solange es noch leer ist
 ```
 src/peeky/
   app/          main.py · logs.py · paths.py · controller.py
-  metrics/      snapshot.py · frames.py · ring.py · fps.py · lows.py · stutter.py · bound.py · latency.py · (M5) summary.py · (M8) vsync.py
+  metrics/      snapshot.py · frames.py · ring.py · fps.py · lows.py · stutter.py · bound.py · latency.py · summary.py · findings.py · (M8) vsync.py
   sensors/      system.py · lhm.py · thread.py
   overlay/      text.py · window.py · tile.py · frame_state.py · graph.py · layouts.py · placement.py
   capture/      parser.py · presentmon.py · target.py · router.py · session.py
   settings/     model.py · store.py · (M7) profiles.py
   hotkeys/      keys.py · manager.py
   tray/         icon.py · tray.py
-  dialogs/      settings.py · settings_form.py · (M5) sessions.py · (M8) display_check.py
-  recording/    (M5) database.py, writer.py, benchmark.py, export.py
+  dialogs/      settings.py · settings_form.py · sessions.py · session_data.py · session_graph.py · (M8) display_check.py
+  recording/    database.py · writer.py · benchmark.py · samples.py · export.py
   notify/       (M7)
   display/      screens.py · monitor.py · (M8) …
 tests/          dieselben Ordner, je test_<datei>.py
@@ -90,15 +90,15 @@ Die Dateinamen in Klammern sind Vorschläge. Die Umsetzung darf sie anders schne
 | Ordner | Aufgabe |
 |---|---|
 | `app/` | `app/main.py` startet Log, Einstellungen, Qt, Threads, Tray und fährt alles beim Beenden geordnet herunter. `logs.py` richtet loguru ein. `paths.py` kennt `%APPDATA%\Peeky` und `vendor/` (auch in der Exe über `sys._MEIPASS`). `controller.py` (`AppController`, ohne Qt: Store, Overlay, Capture, Sensoren; Hotkeys, Tray und Dialog rufen nur ihn). Kein `__init__`-Weiterreichen, weil `app` alles andere importiert. |
-| `metrics/` | **Rein:** Datenobjekte und Rechnungen: FPS, Lows, Stotterer, Limit-Erkennung, Zusammenfassung, Empfehlungen. Kein Qt, kein PresentMon, kein pythonnet, keine Windows-Aufrufe. |
+| `metrics/` | **Rein:** Datenobjekte und Rechnungen: FPS, Lows, Stotterer, Limit-Erkennung, Session-Zusammenfassung (`summary.py`), Auffälligkeiten (`findings.py`), Empfehlungen. Kein Qt, kein PresentMon, kein pythonnet, keine Windows-Aufrufe. |
 | `sensors/` | `system.py` (psutil, Vordergrundprozess), `lhm.py` (LibreHardwareMonitor, Sensorauswahl), `thread.py` (Sensorthread, einziger Ort mit .NET-Zugriff). |
 | `overlay/` | `text.py` (**rein:** Werte als Text, „—“, Einheiten, Dezimalkomma), `frame_state.py` (ohne Qt: Ring lesen, Lows-Zwischenspeicher, Stotterer, Graph-Daten), `graph.py` (Graph-Geometrie rein, plus Zeichnen), `layouts.py` und `placement.py` (**rein:** was je Layout sichtbar ist, Maße je Skalierung, Ecke/freie Position), `tile.py` (Kachel messen und zeichnen), `window.py` (Qt-Fenster, 20-Hz-Timer, Ziehen, Monitorwahl). |
 | `capture/` | PresentMon starten, CSV lesen, Zielprozess wählen (M2) |
 | `settings/` | `model.py` (pydantic-Modell, feldweise Reparatur), `store.py` (laden, atomar speichern, `SettingsStore`); Spielprofile ab M7 |
 | `hotkeys/` | `keys.py` (**rein:** Tastentabelle), `manager.py` (`RegisterHotKey` auf eigenem verstecktem `HotkeyWindow`) |
 | `tray/` | `icon.py` (Symbol per QPainter), `tray.py` (Tray-Symbol und Menü) |
-| `dialogs/` | `settings_form.py` (**rein:** Formular ↔ Settings, Grenzen aus dem Modell), `settings.py` (Einstellungsdialog); Sessions (M5), Anzeige-Check (M8) |
-| `recording/` | SQLite-Aufnahme, Benchmark, CSV-Export (M5) |
+| `dialogs/` | `settings_form.py` (**rein:** Formular ↔ Settings, Grenzen aus dem Modell), `settings.py` (Einstellungsdialog); `session_data.py` (**rein:** Listenzeile, verdichtete Frametimes), `session_graph.py` und `sessions.py` (Auswertung); Anzeige-Check (M8) |
+| `recording/` | `database.py` (SQLite), `writer.py` (Queue und Schreibthread), `benchmark.py` (Countdown und 60-s-Lauf), `samples.py` (gespeicherte Zeilen → `summarize`), `export.py` (CSV) |
 | `notify/` | Psst-Hinweise und Meme-Modus (M7) |
 | `display/` | `screens.py` (**rein:** Win32-Monitor ↔ Qt-Bildschirm, Platzierungsfläche), `monitor.py` (`MonitorFromWindow`); ab M8 Hz und Randlos |
 
@@ -359,17 +359,30 @@ Gilt für jede Aufgabe:
 
 **Ziel:** Spielsitzungen aufnehmen und später vergleichen.
 
-- [ ] M5.1 `recording/`: SQLite `%APPDATA%\Peeky\sessions.db`. Tabellen `Sessions` (Id, Prozessname, Art [Aufnahme/Benchmark], Start, Ende, Bildanzahl, Notiz), `FrameSamples` (SessionId, Zeitversatz ms, Frametime ms, GPU-Busy ms), `SensorSamples` (SessionId, Zeit, Sensorwerte). WAL-Modus.
-- [ ] M5.2 Aufnahme: Lesethread legt `FrameSample` per `put_nowait` in eine `queue.Queue(maxsize=8192)`, nur bei laufender Aufnahme. Volle Queue: verwerfen, zählen, loggen, Pipe weiterlesen. Schreibthread: einmal pro Sekunde Batch in einer Transaktion + eine Sensorzeile.
-- [ ] M5.3 `metrics.summarize(samples)`: Dauer, Ø FPS, 1%-Low, 0,1%-Low, Stotterer/min, Limit-Anteile, max. GPU-/CPU-Temperatur. Overlay und Auswertung nutzen dieselbe Funktion.
-- [ ] M5.4 Benchmark: Strg+Umschalt+F7 startet 3-2-1-Countdown im Overlay, nimmt genau 60 s auf (Dauer einstellbar), zeigt danach 10 s lang die Zusammenfassung im Overlay.
-- [ ] M5.5 Auswertungsdialog: Sessionliste (Spiel, Art, Datum, Dauer, FPS, 1%-Low), Auswahl zeichnet verdichteten Frametime-Graph (`QPainter`, jeder n-te Punkt + Maxima je Abschnitt, damit Spitzen nicht verschwinden). Zwei Sessions markieren → Vergleich nebeneinander. Löschen und Notiz.
-- [ ] M5.6 Auffälligkeiten in der Auswertung: Zeitpunkte mit Stotter-Häufungen, Abschnitte mit Taktabfall bei hoher Temperatur (Text wie „bei 23:14 fiel der GPU-Takt um 18 % bei 84 °C“).
-- [ ] M5.7 CSV-Export einer Session (Frametimes + Sensoren) über den Dialog.
+- [x] M5.1 `recording/`: SQLite `%APPDATA%\Peeky\sessions.db`. Tabellen `Sessions` (Id, Prozessname, Art [Aufnahme/Benchmark], Start, Ende, Bildanzahl, Notiz), `FrameSamples` (SessionId, Zeitversatz ms, Frametime ms, GPU-Busy ms), `SensorSamples` (SessionId, Zeit, Sensorwerte). WAL-Modus.
+  - Umgesetzt in `recording/database.py` (`SessionDatabase`). WAL, Fremdschlüssel, eine Sperre, damit Schreibthread und Dialog dieselbe Datei nutzen.
+  - **Abweichung:** Tabellen- und Spaltennamen sind Englisch (`sessions`, `frame_samples`, `sensor_samples`, `kind` mit `recording`/`benchmark`). Die Oberfläche zeigt „Aufnahme“ und „Benchmark“.
+- [x] M5.2 Aufnahme: Lesethread legt `FrameSample` per `put_nowait` in eine `queue.Queue(maxsize=8192)`, nur bei laufender Aufnahme. Volle Queue: verwerfen, zählen, loggen, Pipe weiterlesen. Schreibthread: einmal pro Sekunde Batch in einer Transaktion + eine Sensorzeile.
+  - Umgesetzt in `recording/writer.py` (`SessionRecorder`), eingehängt über `FrameSink` in `capture/router.py`. Strg+Umschalt+F11 startet und stoppt. Der Prozessname ist das aktuelle Ziel, sonst „Peeky“.
+  - **Abweichung:** Volle Queue zählt jedes verworfene Bild sofort, loggt die Zahl aber einmal pro Schreibvorgang, nicht pro Bild. Lückenbilder (Frametime über 1000 ms) kommen nicht in die Aufnahme, dieselbe Regel wie beim Ring. Bild-Zeitversatz ist die PresentMon-Zeit ab dem ersten Bild; die Sensorzeit ist `offset_ms` ab Aufnahmebeginn, keine Wanduhr.
+- [x] M5.3 `metrics.summarize(samples)`: Dauer, Ø FPS, 1%-Low, 0,1%-Low, Stotterer/min, Limit-Anteile, max. GPU-/CPU-Temperatur. Overlay und Auswertung nutzen dieselbe Funktion.
+  - Umgesetzt in `metrics/summary.py`. Ø FPS ist Bildanzahl geteilt durch die Dauer. Die 1%- und 0,1%-Low gelten über die ganze Session (`low_fps`, ab 100 bzw. 1000 Bildern), nicht über das rollierende Fenster der Live-Kachel. Limit-Anteile sind Sekunden-Abschnitte. `recording/samples.py` baut aus den gespeicherten Zeilen die Eingabe für `summarize`.
+  - **Abweichung:** Die Live-Kachel bleibt das rollierende Fenster (letzte Sekunde, letzte 1000/10 000 Bilder, Stotterer der letzten Minute). Dieselbe Funktion nutzen der Benchmark-Abschluss im Overlay und der Auswertungsdialog. Eine normale Aufnahme zeigt im Dialog deshalb die Werte der ganzen Sitzung, nicht die letzte Live-Zahl.
+- [x] M5.4 Benchmark: Strg+Umschalt+F7 startet 3-2-1-Countdown im Overlay, nimmt genau 60 s auf (Dauer einstellbar), zeigt danach 10 s lang die Zusammenfassung im Overlay.
+  - Umgesetzt in `recording/benchmark.py` (`BenchmarkDriver`). Der bestehende 20-Hz-Timer der Kachel treibt den Ablauf. Einstellung `benchmark_seconds` (Vorgabe 60, 10–600) im Einstellungsdialog. F7 und F11 sind registriert.
+  - **Abweichung:** Start und Stopp liegen auf dem nächsten Tick, die Aufnahme ist also 60 s plus höchstens ein Tick (bei 20 Hz unter 50 ms). Ein zweites F7 bricht ab, F11 ist während des Benchmarks wirkungslos, und ein laufender manueller Mitschnitt blockiert F7. Ist das Overlay aus, wird es eingeblendet.
+- [x] M5.5 Auswertungsdialog: Sessionliste (Spiel, Art, Datum, Dauer, FPS, 1%-Low), Auswahl zeichnet verdichteten Frametime-Graph (`QPainter`, jeder n-te Punkt + Maxima je Abschnitt, damit Spitzen nicht verschwinden). Zwei Sessions markieren → Vergleich nebeneinander. Löschen und Notiz.
+  - Umgesetzt in `dialogs/sessions.py`, `session_graph.py` und `session_data.py` (`condense_frames`). Tray-Menü „Sessions…“. Eine Auswahl zeigt den Graph und die Auffälligkeiten, zwei Auswahl die beiden Graphen nebeneinander, mehr als zwei einen Hinweis. Notiz nur bei genau einer Session, Löschen für die ganze Auswahl.
+- [x] M5.6 Auffälligkeiten in der Auswertung: Zeitpunkte mit Stotter-Häufungen, Abschnitte mit Taktabfall bei hoher Temperatur (Text wie „bei 23:14 fiel der GPU-Takt um 18 % bei 84 °C“).
+  - Umgesetzt in `metrics/findings.py`. Eine Häufung sind mindestens 3 Stotterer mit höchstens 2 s Abstand: „Stotter-Häufung bei 00:12 (3 Stotterer)“. Ein Taktabfall ist mindestens 15 % unter dem höchsten GPU-Takt der Session, bei mindestens 80 °C, über mindestens zwei Sensorzeilen.
+- [x] M5.7 CSV-Export einer Session (Frametimes + Sensoren) über den Dialog.
+  - Umgesetzt in `recording/export.py`, Knopf „CSV exportieren…“. Eine Datei, UTF-8 mit BOM, Komma, Dezimalpunkt. Spalte `art` ist „Bild“ oder „Sensor“.
 
-**Tests:** `tests/recording/` mit Datenbank in `tmp_path`: Session schreiben, lesen, `summarize` stimmt mit direkt berechneten Werten überein; CSV-Export hat Header + richtige Zeilenzahl.
+**Nach Review (M5):** pytest 534 bestanden, ruff ohne Befund. Keine der neuen Dateien mischt zwei Themen. Die Live-Kachel und die Session-Zusammenfassung bleiben bewusst zwei Messungen; Benchmark-Overlay und Dialog teilen sich `summarize`.
 
-**Fertig, wenn:** Aufnahme mit Spiel/Video, stoppen, Dialog zeigt dieselben Kennzahlen wie das Overlay; Benchmark läuft 60 s und erscheint als „Benchmark“; zwei Läufe lassen sich vergleichen.
+**Tests:** `tests/recording/` mit Datenbank in `tmp_path`: Session schreiben, lesen, `summarize` stimmt mit direkt berechneten Werten überein; CSV-Export hat Header + richtige Zeilenzahl. Dazu Phasen des Benchmarks, Auffälligkeiten und der Dialog ohne echtes Spiel.
+
+**Fertig, wenn:** Aufnahme mit Spiel/Video, stoppen, Dialog zeigt dieselben Kennzahlen wie das Overlay; Benchmark läuft 60 s und erscheint als „Benchmark“; zwei Läufe lassen sich vergleichen. Die Kennzahlen im Dialog sind die der ganzen Sitzung (siehe M5.3); die 10-s-Zusammenfassung nach einem Benchmark und die Zeile im Dialog müssen übereinstimmen.
 
 ---
 

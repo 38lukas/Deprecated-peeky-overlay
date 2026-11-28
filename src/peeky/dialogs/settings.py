@@ -125,6 +125,8 @@ class SettingsDialog(QDialog):
         form.addRow("Deckkraft:", self.opacity_spin)
         self.scale_spin = _spin(*int_bounds("scale_percent"), " %")
         form.addRow("Skalierung:", self.scale_spin)
+        self.benchmark_spin = _spin(*int_bounds("benchmark_seconds"), " s")
+        form.addRow("Benchmark-Dauer:", self.benchmark_spin)
         return box
 
     def _build_process(self) -> QGroupBox:
@@ -161,6 +163,7 @@ class SettingsDialog(QDialog):
         self.offset_spin.setValue(form.offset_px)
         self.opacity_spin.setValue(form.opacity_percent)
         self.scale_spin.setValue(form.scale_percent)
+        self.benchmark_spin.setValue(form.benchmark_seconds)
         self.process_edit.setText(form.pinned_process)
         self._reset_position = False
         self._show_position(settings)
@@ -174,6 +177,7 @@ class SettingsDialog(QDialog):
             opacity_percent=self.opacity_spin.value(),
             scale_percent=self.scale_spin.value(),
             pinned_process=self.process_edit.text(),
+            benchmark_seconds=self.benchmark_spin.value(),
             reset_position=self._reset_position,
         )
 

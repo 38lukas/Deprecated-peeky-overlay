@@ -52,6 +52,8 @@ def test_busy_key_is_logged_by_name_and_the_rest_still_registers(logs: list[str]
     assert {h.action for h in manager.registered} == {
         HotkeyAction.TOGGLE_CLICK_THROUGH,
         HotkeyAction.OPEN_SETTINGS,
+        HotkeyAction.RECORD,
+        HotkeyAction.BENCHMARK,
     }
     assert any("Strg+Umschalt+F9" in m for m in logs)
 

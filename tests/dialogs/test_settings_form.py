@@ -30,6 +30,7 @@ def test_bounds_come_from_the_model() -> None:
     assert percent_bounds("opacity") == (20, 100)
     assert int_bounds("scale_percent") == (75, 200)
     assert int_bounds("offset_px") == (0, 500)
+    assert int_bounds("benchmark_seconds") == (10, 600)
     with pytest.raises(ValueError):
         field_bounds("layout")
 
@@ -42,6 +43,7 @@ def test_form_from_settings_shows_the_values() -> None:
         opacity=0.5,
         scale_percent=150,
         pinned_process="cs2.exe",
+        benchmark_seconds=90,
         metrics=MetricToggles(vram=False),
     )
     form = form_from_settings(settings)
@@ -49,6 +51,7 @@ def test_form_from_settings_shows_the_values() -> None:
     assert form.corner is Corner.BOTTOM_RIGHT
     assert (form.offset_px, form.opacity_percent, form.scale_percent) == (40, 50, 150)
     assert form.pinned_process == "cs2.exe"
+    assert form.benchmark_seconds == 90
     assert form.metrics["vram"] is False
     assert form.metrics["fps"] is True
     assert form_from_settings(Settings()).pinned_process == ""
@@ -71,6 +74,7 @@ def test_form_values_become_settings() -> None:
             opacity_percent=60,
             scale_percent=125,
             pinned_process="  game.exe ",
+            benchmark_seconds=45,
         ),
         current,
     )
@@ -78,6 +82,7 @@ def test_form_values_become_settings() -> None:
     assert new.layout is Layout.BENCHMARK
     assert (new.offset_px, new.opacity, new.scale_percent) == (10, 0.6, 125)
     assert new.pinned_process == "game.exe"
+    assert new.benchmark_seconds == 45
 
 
 @pytest.mark.parametrize("text", ["", "   "])
@@ -121,5 +126,5 @@ def test_hotkey_hints_list_all_keys_active_first() -> None:
     hints = hotkey_hints()
     assert len(hints) == len(HOTKEYS)
     assert hints[0] == ("Strg+Umschalt+F9", "Overlay ein/aus")
-    assert all("ab M5" in description for _, description in hints[-2:])
-    assert all("ab M5" not in description for _, description in hints[:-2])
+    assert hints[-1] == ("Strg+Umschalt+F7", "Benchmark starten")
+    assert all("ab M5" not in description for _, description in hints)

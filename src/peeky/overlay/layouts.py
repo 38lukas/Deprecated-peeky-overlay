@@ -60,6 +60,15 @@ def layout_plan(layout: Layout, toggles: MetricToggles) -> LayoutPlan:
             )
 
 
+# Temporary plans while a benchmark banner is showing. The saved layout is not changed.
+COUNTDOWN_PLAN = LayoutPlan(big=True, frame_rows=("benchmark",))
+SUMMARY_PLAN = LayoutPlan(
+    big=True,
+    big_rows=("low_1", "low_01"),
+    frame_rows=("duration", "stutter", "bounds", "gpu_max", "cpu_max"),
+)
+
+
 @dataclass(frozen=True, slots=True)
 class TileContent:
     """The text to draw; ``None`` or empty means the part is hidden."""
@@ -72,6 +81,8 @@ class TileContent:
     frame_rows: tuple[OverlayRow, ...]
     gpu_name: str | None
     sensor_rows: tuple[OverlayRow, ...]
+    status: str | None = None  # line under the process name
+    fps_unit: str = "FPS"  # "" draws the big number with no unit
 
 
 def pick_rows(rows: Iterable[OverlayRow], keys: tuple[str, ...]) -> tuple[OverlayRow, ...]:
@@ -92,6 +103,8 @@ def tile_content(text: OverlayText, plan: LayoutPlan) -> TileContent:
         frame_rows=pick_rows(pool, plan.frame_rows),
         gpu_name=text.gpu_name if plan.gpu_name else None,
         sensor_rows=pick_rows(pool, plan.sensor_rows),
+        status=text.status,
+        fps_unit=text.fps_unit,
     )
 
 

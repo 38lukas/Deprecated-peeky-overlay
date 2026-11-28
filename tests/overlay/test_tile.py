@@ -1,4 +1,5 @@
 import os
+from dataclasses import replace
 
 import pytest
 
@@ -38,6 +39,31 @@ def test_painted_height_matches_measured_height(
     painter = QPainter(image)
     try:
         bottom = style.paint(painter, content, (width, height), ([16.7] * 50, [False] * 50, 240))
+    finally:
+        painter.end()
+    assert bottom == height
+
+
+def test_status_line_increases_the_measured_height(app: QApplication) -> None:
+    text = overlay_text(
+        SensorSnapshot(gpu_name="RTX 4070", cpu_load_percent=12.0),
+        process="game.exe",
+        fps=144.0,
+    )
+    plan = layout_plan(Layout.STANDARD, MetricToggles())
+    plain = tile_content(text, plan)
+    with_status = tile_content(replace(text, status="Benchmark · noch 60 s"), plan)
+    style = TileStyle(tile_metrics(100))
+    plain_height = style.height(plain)
+    height = style.height(with_status)
+    assert height > plain_height
+    assert with_status.status == "Benchmark · noch 60 s"
+    image = QImage(style.m.width, height, QImage.Format.Format_ARGB32)
+    painter = QPainter(image)
+    try:
+        bottom = style.paint(
+            painter, with_status, (style.m.width, height), ([16.7] * 20, [False] * 20, 240)
+        )
     finally:
         painter.end()
     assert bottom == height

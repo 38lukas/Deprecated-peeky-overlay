@@ -67,6 +67,7 @@ class FormValues:
     opacity_percent: int = 85
     scale_percent: int = 100
     pinned_process: str = ""  # empty = pick the game automatically
+    benchmark_seconds: int = 60
     reset_position: bool = False  # drop a dragged free position
 
 
@@ -79,6 +80,7 @@ def form_from_settings(settings: Settings) -> FormValues:
         opacity_percent=round(settings.opacity * 100),
         scale_percent=settings.scale_percent,
         pinned_process=settings.pinned_process or "",
+        benchmark_seconds=settings.benchmark_seconds,
     )
 
 
@@ -98,6 +100,7 @@ def settings_from_form(form: FormValues, current: Settings) -> Settings:
         opacity=form.opacity_percent / 100,
         scale_percent=form.scale_percent,
         pinned_process=form.pinned_process,
+        benchmark_seconds=form.benchmark_seconds,
     )
     if form.reset_position or form.corner != current.corner:
         data["free_position"] = None
@@ -107,7 +110,7 @@ def settings_from_form(form: FormValues, current: Settings) -> Settings:
 def hotkey_hints() -> list[tuple[str, str]]:
     """``(key combination, German description)`` for every hotkey, active ones first.
 
-    Hotkeys of later milestones stay in the list; their description says "(ab M5)".
+    All five keys are active.
     """
     ordered = sorted(HOTKEYS, key=lambda hotkey: not hotkey.active)
     return [(hotkey.label, hotkey.description) for hotkey in ordered]

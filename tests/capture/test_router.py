@@ -209,6 +209,47 @@ def test_pinned_target_hwnd_known_once_its_window_is_in_front() -> None:
     assert router.status().target_hwnd is None
 
 
+class RecordingSink:
+    def __init__(self) -> None:
+        self.frames: list[FrameSample] = []
+
+    def offer(self, frame: FrameSample) -> None:
+        self.frames.append(frame)
+
+
+def test_sink_receives_only_frames_that_enter_the_ring() -> None:
+    ring: RingBuffer[FrameSample] = RingBuffer(100)
+    sink = RecordingSink()
+    router = FrameRouter(ring, TargetSelector(1000), sink=sink)
+    router.on_foreground(GAME)
+    router.on_row(row(t=0.0))
+    router.on_row(row(chain="other", t=0.01))  # not the current swap chain
+    router.on_row(row(pid=5555, app="Other.exe", t=0.02))
+    router.on_row(gap_row(t=30.0, frametime=30_000.0))
+    router.on_row(row(t=30.01))
+    assert [frame.timestamp_s for frame in sink.frames] == [0.0, 30.01]
+    assert [frame.timestamp_s for frame in ring.latest()] == [0.0, 30.01]
+
+
+def test_sink_exception_does_not_escape_on_row() -> None:
+    class Boom:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def offer(self, frame: FrameSample) -> None:
+            self.calls += 1
+            raise RuntimeError(frame.timestamp_s)
+
+    ring: RingBuffer[FrameSample] = RingBuffer(100)
+    sink = Boom()
+    router = FrameRouter(ring, TargetSelector(1000), sink=sink)
+    router.on_foreground(GAME)
+    router.on_row(row(t=0.0))
+    router.on_row(row(t=0.01))
+    assert sink.calls == 2
+    assert [frame.timestamp_s for frame in ring.latest()] == [0.0, 0.01]
+
+
 def test_new_selector_clears_target_and_ring() -> None:
     router, ring = make()
     router.on_foreground(GAME)

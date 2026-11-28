@@ -1,9 +1,13 @@
+from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from loguru import logger
 
 from peeky.app.controller import AppController
+from peeky.capture import CaptureStatus
 from peeky.hotkeys.keys import HotkeyAction
+from peeky.recording import Phase, SessionKind
 from peeky.settings import Corner, FreePosition, Layout, Settings, SettingsStore, load_settings
 
 
@@ -26,9 +30,42 @@ class FakeOverlay:
 class FakeCapture:
     def __init__(self) -> None:
         self.pinned: list[str | None] = []
+        self.target_name: str | None = None
 
     def set_pinned_name(self, name: str | None) -> None:
         self.pinned.append(name)
+
+    def status(self) -> CaptureStatus:
+        return CaptureStatus(self.target_name, None)
+
+
+class FakeRecorder:
+    def __init__(self) -> None:
+        self.started: list[tuple[str, SessionKind]] = []
+        self.stopped = 0
+        self._active = False
+
+    @property
+    def active(self) -> bool:
+        return self._active
+
+    def start_recording(self, process_name: str, kind: SessionKind) -> int:
+        self.started.append((process_name, kind))
+        self._active = True
+        return 1
+
+    def stop_recording(self) -> object:
+        self.stopped += 1
+        self._active = False
+        return None
+
+
+class FakeSessions:
+    def frames(self, session_id: int) -> list[object]:
+        return []
+
+    def sensors(self, session_id: int) -> list[object]:
+        return []
 
 
 class FakeSensors:
@@ -39,12 +76,24 @@ class FakeSensors:
         self.intervals.append(interval_s)
 
 
-def make(tmp_path: Path):
+def make(
+    tmp_path: Path,
+    recorder: FakeRecorder | None = None,
+    sessions: FakeSessions | None = None,
+    clock: Callable[[], float] | None = None,
+):
     store = SettingsStore(tmp_path / "settings.json")
     overlay, capture, sensors = FakeOverlay(), FakeCapture(), FakeSensors()
     quits: list[int] = []
     controller = AppController(
-        store, overlay, capture=capture, sensors=sensors, quit_app=lambda: quits.append(1)
+        store,
+        overlay,
+        capture=capture,
+        sensors=sensors,
+        quit_app=lambda: quits.append(1),
+        recorder=recorder,
+        sessions=sessions,
+        **({} if clock is None else {"clock": clock}),
     )
     seen: list[Settings] = []
     controller.add_listener(seen.append)
@@ -124,13 +173,147 @@ def test_open_settings_logs_until_dialog_exists_then_calls_opener(tmp_path: Path
     assert opened == [1]
 
 
-def test_hotkey_handlers_cover_m4_actions(tmp_path: Path) -> None:
+def test_open_sessions_calls_the_opener_and_does_not_raise_without_one(tmp_path: Path) -> None:
+    controller, *_ = make(tmp_path)
+    messages: list[str] = []
+    handler = logger.add(lambda m: messages.append(str(m)), level="INFO")
+    try:
+        controller.open_sessions()
+    finally:
+        logger.remove(handler)
+    assert any("Sessiondialog folgt" in message for message in messages)
+
+    opened: list[int] = []
+    controller.set_sessions_opener(lambda: opened.append(1))
+    controller.open_sessions()
+    assert opened == [1]
+
+
+def test_hotkey_handlers_cover_record_benchmark_and_m4_actions(tmp_path: Path) -> None:
     controller, _, overlay, _, _, _, _ = make(tmp_path)
     handlers = controller.hotkey_handlers()
     assert set(handlers) == {
         HotkeyAction.TOGGLE_OVERLAY,
         HotkeyAction.TOGGLE_CLICK_THROUGH,
         HotkeyAction.OPEN_SETTINGS,
+        HotkeyAction.RECORD,
+        HotkeyAction.BENCHMARK,
     }
+    assert handlers[HotkeyAction.BENCHMARK] == controller.start_benchmark
     handlers[HotkeyAction.TOGGLE_OVERLAY]()
     assert overlay.visible == [False]
+
+
+def test_toggle_recording_starts_with_the_target_name_then_stops(tmp_path: Path) -> None:
+    recorder = FakeRecorder()
+    controller, _, _, capture, _, _, _ = make(tmp_path, recorder)
+    capture.target_name = "Game.exe"
+    controller.toggle_recording()
+    assert recorder.started == [("Game.exe", SessionKind.RECORDING)]
+    assert recorder.active is True
+    controller.toggle_recording()
+    assert recorder.stopped == 1
+    assert recorder.active is False
+
+
+def test_toggle_recording_without_a_target_uses_peeky(tmp_path: Path) -> None:
+    recorder = FakeRecorder()
+    controller, *_ = make(tmp_path, recorder)
+    controller.toggle_recording()
+    assert recorder.started == [("Peeky", SessionKind.RECORDING)]
+
+
+def test_toggle_recording_without_recorder_does_not_raise(tmp_path: Path) -> None:
+    controller, *_ = make(tmp_path)
+    messages: list[str] = []
+    handler = logger.add(lambda message: messages.append(str(message)), level="INFO")
+    try:
+        controller.toggle_recording()
+    finally:
+        logger.remove(handler)
+    assert any("recorder" in message.lower() for message in messages)
+
+
+def test_benchmark_banner_follows_the_driver(tmp_path: Path) -> None:
+    recorder = FakeRecorder()
+    now = [10.0]
+    controller, _, overlay, capture, _, _, _ = make(
+        tmp_path, recorder, sessions=FakeSessions(), clock=lambda: now[0]
+    )
+    capture.target_name = "Game.exe"
+    controller.start_benchmark()
+    assert overlay.visible == []  # already shown; a start does not toggle it
+    assert recorder.started == []
+
+    countdown = controller.overlay_banner(10.0)
+    assert countdown is not None
+    assert countdown.phase is Phase.COUNTDOWN
+    assert countdown.countdown == 3
+
+    recording = controller.overlay_banner(13.0)
+    assert recording is not None and recording.phase is Phase.RECORDING
+    assert recorder.started == [("Game.exe", SessionKind.BENCHMARK)]
+    assert recording.remaining_s == pytest.approx(60.0)
+
+    again = controller.overlay_banner(13.5)
+    assert again is not None and again.phase is Phase.RECORDING
+    assert recorder.started == [("Game.exe", SessionKind.BENCHMARK)]
+
+    summary = controller.overlay_banner(13.0 + 60.0)
+    assert summary is not None and summary.phase is Phase.SUMMARY
+    assert recorder.stopped == 1
+
+    assert controller.overlay_banner(13.0 + 60.0 + 10.0) is None
+
+
+def test_record_hotkey_does_nothing_during_a_benchmark(tmp_path: Path) -> None:
+    recorder = FakeRecorder()
+    now = [0.0]
+    controller, *_ = make(tmp_path, recorder, sessions=FakeSessions(), clock=lambda: now[0])
+    controller.start_benchmark()
+
+    controller.toggle_recording()  # countdown: the recorder has not started yet
+    assert recorder.started == []
+    assert recorder.stopped == 0
+
+    controller.overlay_banner(3.0)
+    controller.toggle_recording()
+    assert recorder.started == [("Peeky", SessionKind.BENCHMARK)]
+    assert recorder.stopped == 0
+
+    controller.overlay_banner(3.0 + 60.0)
+    controller.toggle_recording()
+    assert recorder.stopped == 1
+    assert len(recorder.started) == 1
+
+
+def test_benchmark_shows_a_hidden_overlay(tmp_path: Path) -> None:
+    recorder = FakeRecorder()
+    controller, store, overlay, *_ = make(tmp_path, recorder, sessions=FakeSessions())
+    controller.toggle_overlay()
+    controller.start_benchmark()
+    assert overlay.visible == [False, True]
+    assert store.settings.overlay_visible is True
+
+
+def test_benchmark_ignored_during_a_manual_recording(tmp_path: Path) -> None:
+    recorder = FakeRecorder()
+    recorder._active = True
+    controller, _, overlay, *_ = make(tmp_path, recorder, sessions=FakeSessions())
+    controller.toggle_overlay()
+    controller.start_benchmark()
+    assert overlay.visible == [False]
+    assert recorder.started == []
+    assert controller.overlay_banner(5.0) is None
+
+
+def test_benchmark_without_a_recorder_logs_and_does_nothing(tmp_path: Path) -> None:
+    controller, *_ = make(tmp_path)
+    messages: list[str] = []
+    handler = logger.add(lambda message: messages.append(str(message)), level="INFO")
+    try:
+        controller.start_benchmark()
+    finally:
+        logger.remove(handler)
+    assert controller.overlay_banner(0.0) is None
+    assert any("recorder" in message.lower() for message in messages)

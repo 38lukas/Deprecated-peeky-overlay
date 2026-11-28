@@ -6,7 +6,8 @@ the target process's chosen swap chain reach the ring. A new target or a new swa
 clears the ring, so FPS never mix two sources; ``CaptureStatus.generation`` counts these
 clears so the overlay can reset its own state. Frames that end a pause
 (``metrics.is_gap_frame``) still count as "the game presents again" but stay out of the
-ring.
+ring. An optional ``FrameSink`` is offered exactly those frames, and a sink error is
+logged and swallowed so the reader thread keeps going.
 """
 
 from __future__ import annotations
@@ -15,13 +16,23 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from loguru import logger
 
 from peeky.capture.parser import PresentRow
 from peeky.capture.target import SwapChainPicker, TargetSelector
 from peeky.metrics import FrameSample, RingBuffer, is_gap_frame
+
+# First sink failures get a traceback; after that only the count grows (the pipe must move).
+_MAX_LOGGED_SINK_ERRORS = 3
+
+
+class FrameSink(Protocol):
+    """Accepts one frame that was just appended to the ring. Must not block the reader."""
+
+    def offer(self, frame: FrameSample) -> None: ...
+
 
 if TYPE_CHECKING:  # only the type; importing sensors.system would pull in pywin32
     from peeky.sensors.system import ForegroundProcess
@@ -44,11 +55,14 @@ class FrameRouter:
         ring: RingBuffer[FrameSample],
         selector: TargetSelector,
         clock: Callable[[], float] = time.monotonic,
+        sink: FrameSink | None = None,
     ) -> None:
         self._ring = ring
         self._selector = selector
         self._picker = SwapChainPicker()
         self._clock = clock
+        self._sink = sink
+        self._sink_errors = 0
         self._lock = threading.Lock()
         self._target_name: str | None = None
         self._last_frame_at: float | None = None
@@ -69,6 +83,7 @@ class FrameRouter:
                 self._target_hwnd = process.hwnd
 
     def on_row(self, row: PresentRow) -> None:
+        offered: FrameSample | None = None
         with self._lock:
             accepted, changed = self._selector.accept_row(
                 row.application, row.process_id, row.frame.timestamp_s
@@ -86,7 +101,22 @@ class FrameRouter:
             if row.swap_chain == self._picker.current:
                 if not is_gap_frame(row.frame.frametime_ms):
                     self._ring.append(row.frame)
+                    offered = row.frame
                 self._last_frame_at = self._clock()
+        # Outside the lock: a sink must not stall routing or re-enter it.
+        if offered is not None:
+            self._offer(offered)
+
+    def _offer(self, frame: FrameSample) -> None:
+        sink = self._sink
+        if sink is None:
+            return
+        try:
+            sink.offer(frame)
+        except Exception:  # noqa: BLE001 - a sink bug must not kill the reader thread
+            self._sink_errors += 1
+            if self._sink_errors <= _MAX_LOGGED_SINK_ERRORS:
+                logger.exception("Frame sink failed (#{})", self._sink_errors)
 
     def set_selector(self, selector: TargetSelector) -> None:
         """Use a new target selector (pinned name changed, M4); clears target and ring."""
