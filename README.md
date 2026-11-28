@@ -24,10 +24,10 @@ src/peeky/
   settings/     Einstellungen und Spielprofile (ab M4)
   hotkeys/      Globale Tastenkürzel (ab M4)
   tray/         Tray-Symbol (ab M4)
-  dialogs/      Einstellungen, Sessions, Anzeige-Check (ab M4)
+  dialogs/      Einstellungen, Sessions, Aussehen (ab M8), Anzeige-Check (ab M9)
   recording/    SQLite-Sessions, Benchmark (ab M5)
   notify/       Psst-Hinweise (ab M7)
-  display/      Monitor, Hz, randlos (ab M8)
+  display/      Monitor des Spiels; Hz und randlos ab M9
 vendor/         PresentMon.exe, LibreHardwareMonitorLib.dll und Abhängigkeiten
 scripts/        Hilfsskripte (Vendor holen, LHM-Ladetest)
 tests/          pytest, gleiche Ordner wie src/peeky/
