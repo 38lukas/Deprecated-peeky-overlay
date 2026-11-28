@@ -1,8 +1,9 @@
-"""Tray icon with its menu (M4.3, sessions in M5.5).
+"""Tray icon with its menu (M4.3, sessions in M5.5, about in M6.3).
 
 Without a taskbar entry this is the normal way to quit. The menu only calls the
 ``TrayActions`` (the ``AppController``); ``sync`` puts the check marks in line with the
-settings, also after a hotkey changed them. The display check (M8) joins the menu later.
+settings, also after a hotkey changed them. "Über Peeky" only shows text, so it is not
+a tray action. The display check (M9) joins the menu later.
 """
 
 from __future__ import annotations
@@ -10,10 +11,12 @@ from __future__ import annotations
 from typing import Protocol
 
 from loguru import logger
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QMenu, QSystemTrayIcon
+from PySide6.QtWidgets import QMenu, QMessageBox, QSystemTrayIcon
 
 from peeky.settings import Settings
+from peeky.tray.about import about_text
 from peeky.tray.icon import peeky_icon
 
 TOOLTIP = "Peeky"
@@ -46,6 +49,8 @@ class PeekyTray:
         self.settings_action.triggered.connect(lambda _checked=False: actions.open_settings())
         self.sessions_action = QAction("Sessions…", self.menu)
         self.sessions_action.triggered.connect(lambda _checked=False: actions.open_sessions())
+        self.about_action = QAction("Über Peeky", self.menu)
+        self.about_action.triggered.connect(lambda _checked=False: self._show_about())
         self.quit_action = QAction("Beenden", self.menu)
         self.quit_action.triggered.connect(lambda _checked=False: actions.quit())
 
@@ -55,6 +60,8 @@ class PeekyTray:
         self.menu.addAction(self.settings_action)
         self.menu.addAction(self.sessions_action)
         self.menu.addSeparator()
+        self.menu.addAction(self.about_action)
+        self.menu.addSeparator()
         self.menu.addAction(self.quit_action)
         self.menu.setToolTipsVisible(True)
 
@@ -62,6 +69,15 @@ class PeekyTray:
         self.icon.setToolTip(TOOLTIP)
         self.icon.setContextMenu(self.menu)
         self.icon.activated.connect(self._on_activated)
+
+    def _show_about(self) -> None:
+        """Show the version. No parent: the menu closes and must not take the box with it."""
+        box = QMessageBox()
+        box.setWindowTitle("Über Peeky")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(about_text())
+        box.exec()
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         """A double-click on the symbol opens the settings."""

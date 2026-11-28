@@ -7,8 +7,16 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
+import peeky
 from peeky.settings import Settings
-from peeky.tray import PeekyTray, draw_icon, peeky_icon
+from peeky.tray import PeekyTray, about_text, draw_icon, peeky_icon
+
+ABOUT_TEXT = (
+    "Peeky {version}\n"
+    "\n"
+    "FPS- und Hardware-Overlay für Windows.\n"
+    "PresentMon liest die Bildereignisse. Peeky injiziert nichts ins Spiel."
+)
 
 
 @pytest.fixture(scope="module")
@@ -54,15 +62,22 @@ def test_icon_has_several_sizes(app: QApplication) -> None:
 def test_menu_texts_are_german_and_call_the_controller(app: QApplication) -> None:
     actions = FakeActions()
     tray = PeekyTray(actions)
-    texts = [a.text() for a in tray.menu.actions() if not a.isSeparator()]
-    assert texts == [
+    labels = ["sep" if action.isSeparator() else action.text() for action in tray.menu.actions()]
+    assert labels == [
         "Overlay anzeigen",
         "Klicks durchlassen",
+        "sep",
         "Einstellungen…",
         "Sessions…",
+        "sep",
+        "Über Peeky",
+        "sep",
         "Beenden",
     ]
     assert tray.icon.toolTip() == "Peeky"
+    # The about item only shows text. Do not trigger it: that would open a modal box.
+    assert about_text() == ABOUT_TEXT.format(version=peeky.__version__)
+    assert peeky.__version__ == "0.1.0"
 
     tray.overlay_action.trigger()
     tray.click_through_action.trigger()
@@ -76,6 +91,11 @@ def test_menu_texts_are_german_and_call_the_controller(app: QApplication) -> Non
         "open_sessions",
         "quit",
     ]
+
+
+def test_about_text_reads_package_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(peeky, "__version__", "9.9.9")
+    assert about_text() == ABOUT_TEXT.format(version="9.9.9")
 
 
 def test_sync_sets_check_marks_from_settings(app: QApplication) -> None:

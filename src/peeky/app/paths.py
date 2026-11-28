@@ -24,3 +24,21 @@ def vendor_dir() -> Path:
         return Path(bundle_root) / "vendor"
     # src/peeky/app/paths.py → parents[3] is the project root.
     return Path(__file__).resolve().parents[3] / "vendor"
+
+
+_BUNDLE_SUFFIXES = {".exe", ".dll"}
+
+
+def vendor_bundle(vendor: Path) -> list[tuple[Path, str]]:
+    """Files to place in ``_MEIPASS/vendor``: every exe and dll, not the README.
+
+    A missing directory is an empty list, so a spec run without vendor files still builds.
+    """
+    if not vendor.is_dir():
+        return []
+    files = [
+        path
+        for path in vendor.iterdir()
+        if path.is_file() and path.suffix.lower() in _BUNDLE_SUFFIXES
+    ]
+    return [(path, "vendor") for path in sorted(files, key=lambda path: path.name.lower())]

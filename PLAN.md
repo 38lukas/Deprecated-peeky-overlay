@@ -20,12 +20,12 @@ PresentMon schreibt CSV auf stdout. Ein Lesethread und ein Sensorthread füllen 
 | M3 | Frametimes, Lows, Limit | umgesetzt, Prüfung offen |
 | M4 | Bedienung | umgesetzt, Prüfung offen |
 | M5 | Sessions und Benchmark | umgesetzt, Prüfung offen |
-| M6 | Release v0.1 | offen |
+| M6 | Release v0.1 | umgesetzt, Prüfung offen |
 | M7 | Gaming-Extras | offen |
 | M8 | Aussehen | offen |
 | M9 | Anzeige-Check | offen |
 
-Als Nächstes M6. Danach sind M7, M8 und M9 unabhängig, mit zwei Verbindungen: M8.8 braucht M7.3 (Profil wählt ein Theme). Die Farbschwelle „FPS ≥ Hz“ (M8.4) nutzt bis M9.1 die feste Vorgabe 60.
+Als Nächstes M7. Danach sind M7, M8 und M9 unabhängig, mit zwei Verbindungen: M8.8 braucht M7.3 (Profil wählt ein Theme). Die Farbschwelle „FPS ≥ Hz“ (M8.4) nutzt bis M9.1 die feste Vorgabe 60.
 
 ## Rahmen
 
@@ -131,7 +131,7 @@ Regeln für jede Aufgabe:
 - [x] Freie Position gilt auf dem Monitor des Spiels. Ein Zug auf einen anderen Monitor wird bei der nächsten Prüfung mit demselben Bruchteil auf den Spielmonitor zurückgesetzt. Andere Ecke oder „Position zurücksetzen“ verwirft die freie Position.
 - [x] Monitor des Zielfensters alle 500 ms und bei Zielwechsel, verschieben nur bei neuem Rechteck. Füllt das Fenster den Monitor, gilt das ganze Rechteck, sonst der Arbeitsbereich. Win32 ↔ Qt erst über den Gerätenamen, sonst über Größe × devicePixelRatio.
 - [x] Einstellungsdialog nicht modal, nur eine Instanz, Grenzen aus dem Modell. „OK“ behält nicht gezeigte Felder vom aktuellen Stand. `first_run_done` beim Öffnen. Erster Start öffnet den Dialog einmal.
-- [x] Tray: gezeichnetes Symbol, Menü „Overlay anzeigen“, „Klicks durchlassen“, „Einstellungen…“, „Sessions…“, „Beenden“. Doppelklick öffnet die Einstellungen. `setQuitOnLastWindowClosed(False)`. „Anzeige-Check“ kommt mit M9, „Über Peeky“ mit M6.
+- [x] Tray: gezeichnetes Symbol, Menü „Overlay anzeigen“, „Klicks durchlassen“, „Einstellungen…“, „Sessions…“, „Beenden“. Doppelklick öffnet die Einstellungen. `setQuitOnLastWindowClosed(False)`. „Anzeige-Check“ kommt mit M9. „Über Peeky“ steht im Menü.
 
 **Fertig, wenn:** F9 blendet aus und ein. Die gezogene Stelle bleibt nach einem Neustart. Tray → Beenden beendet Peeky und PresentMon. Ein Layoutwechsel wirkt sofort.
 
@@ -153,9 +153,9 @@ Regeln für jede Aufgabe:
 
 **Ziel:** Eine Exe, die ohne Python startet.
 
-- [ ] M6.1 `peeky.spec`: `--onefile --windowed --uac-admin`, Name `Peeky`, Symbol aus dem Tray-Logo als `.ico`. `PresentMon.exe` und alle `vendor/*.dll` als Binärdaten unter `sys._MEIPASS`. Ausgabe `dist/Peeky.exe`. README-Hinweis: Onefile-Exes werden manchmal vom Virenscanner gemeldet.
-- [ ] M6.2 README: Was Peeky ist (PresentMon liest Bildereignisse) · Voraussetzungen (Windows 10/11 x64, Administrator, PawnIO optional, keine .NET-Installation) · Entwickeln (`fetch_vendor.ps1`, `uv sync`, Admin-Konsole, pytest, ruff, `uv run peeky`) · Bauen (pyinstaller, etwa 80–120 MB) · Tastenkürzel · Speicherorte · Definition von FPS, 1%-Low, 0,1%-Low, Stotterer, Limit · Projektbaum · Grenzen (Overlay unsichtbar im exklusiven Vollbild; ohne Present-Zeilen keine FPS; eine liegen gebliebene Sitzung „Peeky“ wird beim Start beendet) · Lizenzen MIT und MPL-2.0, kein eigenes Lizenzfile.
-- [ ] M6.3 Version `0.1.0` in `pyproject.toml`. Tray-Menü „Über Peeky“.
+- [x] M6.1 `peeky.spec`: `--onefile --windowed --uac-admin`, Name `Peeky`, Symbol aus dem Tray-Logo als `.ico`. `PresentMon.exe` und alle `vendor/*.dll` als Binärdaten unter `sys._MEIPASS`. Ausgabe `dist/Peeky.exe`. README-Hinweis: Onefile-Exes werden manchmal vom Virenscanner gemeldet. `vendor_bundle()` packt Exe und DLLs nach `vendor/` im Paket. Der Build ist 54 MB; die README nennt weiter die geschätzte Spanne 80–120 MB.
+- [x] M6.2 README: Was Peeky ist (PresentMon liest Bildereignisse) · Voraussetzungen (Windows 10/11 x64, Administrator, PawnIO optional, keine .NET-Installation) · Entwickeln (`fetch_vendor.ps1`, `uv sync`, Admin-Konsole, pytest, ruff, `uv run peeky`) · Bauen (pyinstaller, etwa 80–120 MB) · Tastenkürzel · Speicherorte · Definition von FPS, 1%-Low, 0,1%-Low, Stotterer, Limit · Projektbaum · Grenzen (Overlay unsichtbar im exklusiven Vollbild; ohne Present-Zeilen keine FPS; eine liegen gebliebene Sitzung „Peeky“ wird beim Start beendet) · Lizenzen MIT und MPL-2.0, kein eigenes Lizenzfile.
+- [x] M6.3 Version `0.1.0` in `pyproject.toml`. Tray-Menü „Über Peeky“. Der Text steht in `tray/about.py` und liest `peeky.__version__`.
 
 **Fertig, wenn:** `dist/Peeky.exe` startet per Doppelklick mit UAC-Abfrage, zeigt Sensoren und FPS, und Beenden über den Tray räumt PresentMon auf.
 
