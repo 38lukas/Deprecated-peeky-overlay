@@ -28,6 +28,15 @@ def test_defaults_match_plan() -> None:
     assert s.pinned_process is None
     assert s.meme_mode is False
     assert s.hints_enabled is True
+    assert s.hint_low is True
+    assert s.hint_temp is True
+    assert s.hint_throttle is True
+    assert s.hint_playtime is False
+    assert s.gpu_temp_limit_c == 83
+    assert s.cpu_temp_limit_c == 90
+    assert s.playtime_minutes == 120
+    assert s.autostart is False
+    assert s.profiles == {}
     assert s.benchmark_seconds == 60
     assert s.first_run_done is False
     assert all(MetricToggles().model_dump().values())
@@ -50,6 +59,11 @@ def test_layout_labels_are_german() -> None:
         ("refresh_hz", 120),
         ("benchmark_seconds", 9),
         ("benchmark_seconds", 601),
+        ("gpu_temp_limit_c", 49),
+        ("gpu_temp_limit_c", 111),
+        ("cpu_temp_limit_c", 49),
+        ("playtime_minutes", 14),
+        ("playtime_minutes", 721),
         ("corner", "middle"),
         ("layout", "huge"),
     ],
@@ -105,6 +119,30 @@ def test_broken_free_position_falls_back_to_none() -> None:
 
     s, _ = settings_from_data({"free_position": "left"})
     assert s.free_position is None
+
+
+def test_old_json_without_hint_fields_keeps_defaults() -> None:
+    settings, problems = settings_from_data(
+        {"opacity": 0.4, "hints_enabled": False, "layout": "compact"}
+    )
+    assert problems == []
+    assert settings.opacity == 0.4
+    assert settings.hints_enabled is False
+    assert settings.layout is Layout.COMPACT
+    assert settings.hint_low is True
+    assert settings.hint_playtime is False
+    assert settings.gpu_temp_limit_c == 83
+    assert settings.cpu_temp_limit_c == 90
+    assert settings.playtime_minutes == 120
+    assert settings.autostart is False
+    assert settings.profiles == {}
+
+
+def test_invalid_temperature_limit_falls_back_alone() -> None:
+    settings, problems = settings_from_data({"gpu_temp_limit_c": 200, "cpu_temp_limit_c": 70})
+    assert settings.gpu_temp_limit_c == 83
+    assert settings.cpu_temp_limit_c == 70
+    assert len(problems) == 1
 
 
 def test_non_object_gives_defaults() -> None:

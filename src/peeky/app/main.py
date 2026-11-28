@@ -67,6 +67,7 @@ def main() -> None:
     )
     # The overlay exists first; the benchmark banner is wired once the controller does.
     overlay.set_banner_source(controller.overlay_banner)
+    overlay.set_on_target(controller.on_target)
     overlay.position_dragged.connect(controller.on_position_dragged)
     settings_dialog = SettingsDialogHost(controller)
     controller.set_settings_opener(settings_dialog.open)

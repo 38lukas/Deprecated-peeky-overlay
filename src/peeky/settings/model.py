@@ -60,6 +60,21 @@ class FreePosition(_Model):
     y: float = Field(ge=0.0, le=1.0)
 
 
+class GameProfile(_Model):
+    """Per-process overlay choices (M7.3). No theme, position, opacity or borderless mode.
+
+    Stored on ``Settings.profiles`` under the process name. Lookup ignores case.
+    """
+
+    layout: Layout = Layout.STANDARD
+    corner: Corner = Corner.TOP_LEFT
+    hints_enabled: bool = True
+    hint_low: bool = True
+    hint_temp: bool = True
+    hint_throttle: bool = True
+    hint_playtime: bool = False
+
+
 class MetricToggles(_Model):
     """One checkbox per value in the settings dialog (M4.6)."""
 
@@ -95,6 +110,16 @@ class Settings(_Model):
     pinned_process: str | None = None
     meme_mode: bool = False
     hints_enabled: bool = True
+    hint_low: bool = True
+    hint_temp: bool = True
+    hint_throttle: bool = True
+    hint_playtime: bool = False
+    # Same limits as the red temperature step (M8.4). Hints and that colour share them.
+    gpu_temp_limit_c: int = Field(default=83, ge=50, le=110)
+    cpu_temp_limit_c: int = Field(default=90, ge=50, le=110)
+    playtime_minutes: int = Field(default=120, ge=15, le=720)
+    autostart: bool = False
+    profiles: dict[str, GameProfile] = Field(default_factory=dict)
     benchmark_seconds: int = Field(default=60, ge=10, le=600)
     first_run_done: bool = False
 

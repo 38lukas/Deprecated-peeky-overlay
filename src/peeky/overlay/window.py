@@ -1,11 +1,13 @@
 """Overlay window: timer, settings, placement, dragging (M3, M4.4, M4.5).
 
 A QTimer (``Settings.refresh_hz``, default 20 Hz) pulls the newest sensor snapshot and
-frames and repaints only when the text changed or new frames arrived for a visible graph.
-The same tick asks the optional benchmark banner and may draw the countdown, a status
-line or the session summary. That layout is temporary: the saved plan stays put.
-No Qt signal per frame or per sensor reading. ``FrameState`` computes the frame values,
-``layouts`` decides what the layout shows, ``tile`` measures and paints it.
+frames and repaints only when the text changed, new frames arrived for a visible graph,
+or the hint bubble appeared or expired. The same tick asks the optional benchmark
+banner and may draw the countdown, a status line or the session summary. That layout
+is temporary: the saved plan stays put. A hint bubble is extra height under the tile,
+painted in the same ``paintEvent``. No second timer and no Qt signal per frame.
+``FrameState`` computes the frame values, ``layouts`` decides what the layout shows,
+``tile`` measures and paints it.
 
 Placement (M4.5): the tile sits on the monitor of the target game. The capture status
 carries the target's window handle; ``display.monitor_area`` asks Win32 for its monitor
@@ -30,6 +32,8 @@ from peeky.capture.router import CaptureStatus
 from peeky.display import MonitorArea, PixelRect, ScreenInfo, match_screen, placement_rect
 from peeky.display.monitor import monitor_area
 from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot
+from peeky.notify import HintSample, HintSession
+from peeky.overlay.bubble import extra_height, paint_bubble
 from peeky.overlay.frame_state import FrameState
 from peeky.overlay.layouts import (
     COUNTDOWN_PLAN,
@@ -45,6 +49,7 @@ from peeky.overlay.text import (
     FrameStats,
     OverlayText,
     countdown_text,
+    is_stale,
     overlay_text,
     recording_status,
     summary_text,
@@ -124,6 +129,11 @@ class OverlayWindow(QWidget):
         self._area: PixelRect | None = None  # logical rect the tile is placed in
         self._free_position: FreePosition | None = None
         self._drag_offset: QPoint | None = None
+        self._on_target: Callable[[str | None], None] | None = None
+        self._target_name: str | None = None
+        self._hints = HintSession()
+        self._bubble_text: str | None = None
+        self._hint_sample = HintSample()
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.refresh)
@@ -153,9 +163,17 @@ class OverlayWindow(QWidget):
 
     # --- settings -------------------------------------------------------------------
 
+    @property
+    def bubble_text(self) -> str | None:
+        return self._bubble_text
+
     def set_banner_source(self, source: Callable[[float], BenchmarkBanner | None] | None) -> None:
         """Asked on every refresh with the overlay clock. ``None`` clears the benchmark."""
         self._banner_source = source
+
+    def set_on_target(self, callback: Callable[[str | None], None] | None) -> None:
+        """Called from ``refresh`` when ``CaptureStatus.target_name`` changes. Not a signal."""
+        self._on_target = callback
 
     def apply_settings(self, settings: Settings) -> None:
         """Apply all display settings at once, including visibility. Takes effect now."""
@@ -200,21 +218,36 @@ class OverlayWindow(QWidget):
     # --- timer ----------------------------------------------------------------------
 
     def refresh(self) -> None:
-        """Pull the newest data; repaint if the text changed or the graph got new frames."""
+        """Pull the newest data; repaint if text, graph or the hint bubble changed.
+
+        An expired bubble is taken down on this tick even when the tile text and the
+        graph did not change. That check happens before the early return.
+        """
         hwnd_before = self._target_hwnd
         now = self._clock()
+        self._notify_target()
         banner = self._banner_source(now) if self._banner_source is not None else None
         text, plan = self._with_banner(banner, self._current_text(now))
         if self._target_hwnd != hwnd_before:
             self.check_monitor()
+        view = self._hints.update(now, self._hint_sample, self._settings)
+        self._bubble_text = view.text or None
         new_frames = self._new_frames and plan.graph
-        if text == self._text and not new_frames:
+        if text == self._text and not new_frames and not view.changed:
             return
         self._text = text
         self._content = tile_content(text, plan)
-        if self._style.height(self._content) != self.height():
+        if self._window_height() != self.height() or self.width() != self._style.m.width:
             self._resize()
         self.update()
+
+    def _notify_target(self) -> None:
+        name = None if self._frame_source is None else self._frame_source.status().target_name
+        if name == self._target_name:
+            return
+        self._target_name = name
+        if self._on_target is not None:
+            self._on_target(name)
 
     def _with_banner(
         self, banner: BenchmarkBanner | None, live: OverlayText
@@ -241,18 +274,32 @@ class OverlayWindow(QWidget):
         process: str | None = None
         fps: float | None = None
         stats: FrameStats | None = None
+        minute_fps: float | None = None
+        snapshot = self._snapshot_source()
         if self._frame_source is not None:
             status = self._frame_source.status()
             process = status.target_name
             self._target_hwnd = status.target_hwnd
             update = self._frame_state.update(status, self._frame_source.ring, now)
             fps, stats = update.fps, update.stats
+            minute_fps = update.minute_fps
             self._new_frames = update.new_frames
             self._graph_frametimes = update.graph_frametimes
             self._graph_stutters = update.graph_stutters
-        return overlay_text(
-            self._snapshot_source(), now=now, process=process, fps=fps, frames=stats
+        # A sensor reading older than 3 s is missing for hints. The tile does the same.
+        stale = is_stale(snapshot, now)
+        low = None if stats is None else stats.one_percent_low
+        self._hint_sample = HintSample(
+            target=process,
+            live_fps=fps,
+            one_percent_low=low,
+            minute_fps=minute_fps,
+            gpu_temp_c=None if stale else snapshot.gpu_temp_c,
+            cpu_temp_c=None if stale else snapshot.cpu_temp_c,
+            gpu_load_percent=None if stale else snapshot.gpu_load_percent,
+            gpu_clock_mhz=None if stale else snapshot.gpu_clock_mhz,
         )
+        return overlay_text(snapshot, now=now, process=process, fps=fps, frames=stats)
 
     # --- placement ------------------------------------------------------------------
 
@@ -285,8 +332,11 @@ class OverlayWindow(QWidget):
         if (x, y) != (self.x(), self.y()):
             self.move(x, y)
 
+    def _window_height(self) -> int:
+        return self._style.height(self._content) + extra_height(self._style, self._bubble_text)
+
     def _resize(self) -> None:
-        self.setFixedSize(self._style.m.width, self._style.height(self._content))
+        self.setFixedSize(self._style.m.width, self._window_height())
         self._place()
 
     # --- dragging (only while not click-through) ------------------------------------
@@ -334,4 +384,9 @@ class OverlayWindow(QWidget):
     def paintEvent(self, _event: QPaintEvent) -> None:
         painter = QPainter(self)
         graph = (self._graph_frametimes, self._graph_stutters, self._frame_state.graph_frames)
-        self._style.paint(painter, self._content, (self.width(), self.height()), graph)
+        # The tile keeps its measured size. The bubble is extra height under it, so
+        # ``paint`` must not see the grown window or it would stretch the tile.
+        tile = (self._style.m.width, self._style.height(self._content))
+        self._style.paint(painter, self._content, tile, graph)
+        if self._bubble_text:
+            paint_bubble(painter, self._style, self._bubble_text, tile[1], tile[0])

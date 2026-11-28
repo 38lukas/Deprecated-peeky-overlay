@@ -239,6 +239,66 @@ def test_first_run_opens_once_and_remembers(app: QApplication, tmp_path: Path) -
     assert later.dialog is None
 
 
+def test_hint_widgets_follow_the_model_and_round_trip(app: QApplication) -> None:
+    settings = Settings(
+        hints_enabled=False,
+        hint_low=False,
+        hint_playtime=True,
+        gpu_temp_limit_c=70,
+        cpu_temp_limit_c=95,
+        playtime_minutes=45,
+        meme_mode=True,
+    )
+    controller = FakeController(settings)
+    dialog = SettingsDialog(controller)
+    assert dialog.hints.master.isChecked() is False
+    assert dialog.hints.low.isChecked() is False
+    assert dialog.hints.playtime.isChecked() is True
+    assert dialog.hints.meme.isChecked() is True
+    assert dialog.hints.gpu_temp.value() == 70
+    assert dialog.hints.cpu_temp.value() == 95
+    assert dialog.hints.minutes.value() == 45
+    assert (dialog.hints.gpu_temp.minimum(), dialog.hints.gpu_temp.maximum()) == (50, 110)
+    assert (dialog.hints.cpu_temp.minimum(), dialog.hints.cpu_temp.maximum()) == (50, 110)
+    assert (dialog.hints.minutes.minimum(), dialog.hints.minutes.maximum()) == (15, 720)
+    labels = {label.text() for label in dialog.findChildren(QLabel)}
+    assert {"GPU-Grenze:", "CPU-Grenze:", "Spielzeit:"} <= labels
+
+    dialog.hints.low.setChecked(True)
+    dialog.hints.minutes.setValue(30)
+    dialog.apply_changes()
+    saved = controller.applied[-1]
+    assert saved.hint_low is True
+    assert saved.hints_enabled is False
+    assert saved.playtime_minutes == 30
+    assert saved.meme_mode is True
+    assert saved.gpu_temp_limit_c == 70
+
+
+def test_autostart_failure_is_shown_in_german(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "peeky.dialogs.settings.QMessageBox.information",
+        lambda _parent, title, text: shown.append((title, text)),
+    )
+    controller = FakeController()
+    dialog = SettingsDialog(controller)
+    dialog.hints.autostart.setChecked(True)
+
+    def apply(settings: Settings) -> str:
+        controller.applied.append(settings)
+        controller.settings = settings.model_copy(update={"autostart": False})
+        return "Autostart braucht die gebaute Peeky.exe."
+
+    controller.apply = apply  # type: ignore[method-assign]
+    dialog.apply_changes()
+    assert shown == [("Autostart", "Autostart braucht die gebaute Peeky.exe.")]
+    assert dialog.hints.autostart.isChecked() is False
+    assert controller.settings.autostart is False
+
+
 def test_first_run_then_ok_keeps_first_run_done(app: QApplication, tmp_path: Path) -> None:
     store = SettingsStore(tmp_path / "settings.json")
     controller = AppController(store, FakeOverlay())

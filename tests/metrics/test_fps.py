@@ -1,6 +1,6 @@
 import pytest
 
-from peeky.metrics import fps_last_second, is_gap_frame, live_fps
+from peeky.metrics import FrameSample, fps_last_minute, fps_last_second, is_gap_frame, live_fps
 from peeky.metrics.fps import GAP_FRAME_MS, NO_FRAMES_AFTER_S
 
 
@@ -64,6 +64,21 @@ def test_live_fps_needs_a_recent_frame() -> None:
 
 def test_live_fps_without_frames_is_none_never_zero() -> None:
     assert live_fps([], last_frame_at=1.0, now=1.0) is None
+
+
+def test_last_minute_uses_presentmon_timestamps_and_skips_invalid_frames() -> None:
+    # Newest at t=100. t=40 is exactly 60 s back and counts; t=39.9 does not.
+    frames = [
+        FrameSample(39.9, 10.0),
+        FrameSample(40.0, 10.0),
+        FrameSample(70.0, float("nan")),
+        FrameSample(100.0, 10.0),
+    ]
+    assert fps_last_minute(frames) == pytest.approx(100.0)  # 2 × 1000 / 20
+    short = [FrameSample(1.0, 20.0), FrameSample(1.2, 20.0)]
+    assert fps_last_minute(short) == pytest.approx(50.0)  # shorter than a minute still counts
+    assert fps_last_minute([]) is None
+    assert fps_last_minute([FrameSample(1.0, float("nan"))]) is None
 
 
 def test_gap_frame_threshold_matches_no_frames_rule() -> None:

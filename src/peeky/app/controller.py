@@ -1,25 +1,37 @@
-"""The one place that changes settings at runtime (M4.2, M4.3, M4.6, M5.2, M5.4, M5.5).
+"""The one place that changes settings at runtime (M4.2, M4.3, M4.6, M5, M7).
 
 Hotkeys, tray menu, overlay drags and the settings dialog only call ``AppController``.
 It saves every change through the ``SettingsStore``, applies it to the overlay, the frame
 capture and the sensor thread, and tells listeners (the tray's check marks) about it.
 The record hotkey starts and stops a session. The benchmark hotkey runs a countdown,
 a recording of ``benchmark_seconds`` and a summary; the overlay calls ``overlay_banner``
-on each refresh. ``open_sessions`` opens the evaluation dialog. No Qt import: tests use
-fakes for every part. Main thread only.
+on each refresh. A target change (``on_target``) lays a game profile over the overlay
+without writing the global settings. Autostart runs only when that switch changes.
+No Qt import: tests use fakes for every part. Main thread only.
 """
 
 from __future__ import annotations
 
+import sys
 import time
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
 from loguru import logger
 
+from peeky.app.autostart import (
+    CREATE_FAILED,
+    DELETE_FAILED,
+    NEEDS_BUILT_EXE,
+    AutostartResult,
+    CommandResult,
+    disable_autostart,
+    enable_autostart,
+    subprocess_runner,
+)
 from peeky.hotkeys.keys import HotkeyAction
 from peeky.recording import BenchmarkBanner, BenchmarkDriver, SessionKind
-from peeky.settings import FreePosition, Settings
+from peeky.settings import FreePosition, Settings, for_overlay, with_profile
 
 SettingsListener = Callable[[Settings], None]
 
@@ -74,6 +86,8 @@ class AppController:
         recorder: _Recorder | None = None,
         sessions: _Sessions | None = None,
         clock: Callable[[], float] = time.monotonic,
+        executable: str | None = None,
+        task_runner: Callable[[list[str]], CommandResult] | None = None,
     ) -> None:
         self._store = store
         self._overlay = overlay
@@ -82,10 +96,15 @@ class AppController:
         self._quit_app = quit_app
         self._recorder = recorder
         self._clock = clock
+        self._executable = sys.executable if executable is None else executable
+        self._task_runner = subprocess_runner if task_runner is None else task_runner
         self._benchmark = None if recorder is None else BenchmarkDriver(recorder, sessions)
         self._listeners: list[SettingsListener] = []
         self._settings_opener: Callable[[], None] | None = None
         self._sessions_opener: Callable[[], None] | None = None
+        # Last settings handed to the overlay, including a profile laid on top.
+        self._effective = store.settings
+        self._target_name: str | None = None
 
     @property
     def settings(self) -> Settings:
@@ -194,8 +213,39 @@ class AppController:
             return "Peeky"
         return name
 
-    def apply(self, settings: Settings) -> None:
-        """Save ``settings`` and apply them everywhere at once (used by the dialog)."""
+    def on_target(self, name: str | None) -> None:
+        """The overlay saw a new target name. Lay that game's profile over the tile.
+
+        The store keeps the global settings. The overlay receives a copy whose layout,
+        corner and hint switches come from the profile, or the store settings when the
+        name has none. A profile also clears the dragged position on that copy only.
+        """
+        self._target_name = name
+        effective = for_overlay(self._store.settings, name)
+        self._effective = effective
+        self._overlay.apply_settings(effective)
+
+    def save_profile(self) -> None:
+        """Store the effective layout, corner and hint switches under the current target.
+
+        With no target nothing is written and one line is logged. The menu item stays.
+        """
+        name = self._target_name
+        if name is None:
+            logger.info("No target process; profile not saved")
+            return
+        updated = with_profile(self._store.settings, name, self._effective)
+        self._store.update(profiles=updated.profiles)
+        logger.info("Saved profile for {}", name)
+
+    def apply(self, settings: Settings) -> str | None:
+        """Save ``settings`` and put them on the overlay (used by the dialog).
+
+        Returns a German message when autostart could not be changed. ``autostart``
+        is then left as it was; every other edited field is still saved. The profile
+        is not laid back over the overlay until the next target change.
+        """
+        settings, message = self._apply_autostart(settings)
         old = self.settings
         changes = {
             name: getattr(settings, name)
@@ -203,8 +253,9 @@ class AppController:
             if getattr(settings, name) != getattr(old, name)
         }
         if not changes:
-            return
+            return message
         new = self._store.update(**changes)
+        self._effective = new
         self._overlay.apply_settings(new)
         if "pinned_process" in changes and self._capture is not None:
             self._capture.set_pinned_name(new.pinned_process)
@@ -212,6 +263,24 @@ class AppController:
             self._sensors.set_interval_s(new.sensor_interval_ms / 1000)
         logger.info("Settings changed: {}", ", ".join(sorted(changes)))
         self._notify(new)
+        return message
+
+    def _apply_autostart(self, settings: Settings) -> tuple[Settings, str | None]:
+        """Create or delete the logon task when the switch changed. Never at startup."""
+        if settings.autostart == self.settings.autostart:
+            return settings, None
+        if settings.autostart:
+            outcome = enable_autostart(self._executable, self._task_runner)
+            if outcome is AutostartResult.OK:
+                return settings, None
+            kept = settings.model_copy(update={"autostart": False})
+            if outcome is AutostartResult.NEEDS_EXE:
+                return kept, NEEDS_BUILT_EXE
+            return kept, CREATE_FAILED
+        outcome = disable_autostart(self._task_runner)
+        if outcome is AutostartResult.OK:
+            return settings, None
+        return settings.model_copy(update={"autostart": True}), DELETE_FAILED
 
     def quit(self) -> None:
         """End Peeky; the app's ``aboutToQuit`` stops sensors, PresentMon and hotkeys."""

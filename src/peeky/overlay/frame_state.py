@@ -1,10 +1,11 @@
 """Frame values for the overlay, one update per 20-Hz tick (M3.1–M3.5). No Qt.
 
-``FrameState.update`` reads the ring once per tick. Usually that is the newest
-``FPS_FRAMES`` (2000) frames, enough for FPS, 1%-low, graph, limit, latency and the
-stutter tracker. Every ``LOWS_INTERVAL_S`` (2× per second) the read covers the
-whole ring (10 000) and the 0,1%-low is recomputed and cached: picking the slowest of
-10 000 frames 20× per second would be wasted work for a value that changes slowly. The
+``FrameState.update`` reads the ring once per tick, the whole ring (10 000 frames).
+FPS, the 1%-low, the graph, the limit, latency and the stutter tracker use only the
+newest ``FPS_FRAMES`` (2000) of that read. The minute average for the 1%-low hint uses
+the whole read, so a fast stretch at the end cannot hide a slower minute that is still
+in the ring. The 0,1%-low is recomputed every ``LOWS_INTERVAL_S`` (2× per second) and
+cached: picking the slowest of 10 000 frames 20× per second would be wasted work. The
 1%-low (1000 frames) is cheap and computed every tick, so it never lags behind the FPS.
 
 Shown lows are capped to the current FPS (``metrics.cap_to_fps``). When the capture's
@@ -23,6 +24,7 @@ from peeky.metrics import (
     StutterTracker,
     bound_state,
     cap_to_fps,
+    fps_last_minute,
     live_fps,
     one_percent_low,
     pc_latency_ms,
@@ -62,6 +64,7 @@ class FrameUpdate:
     graph_frametimes: tuple[float, ...]  # newest ``graph_frames``, empty while not live
     graph_stutters: tuple[bool, ...]  # one flag per graph frametime
     new_frames: bool  # graph content changed since the previous tick
+    minute_fps: float | None  # average over up to 60 s of the ring (M7.1)
 
 
 class FrameState:
@@ -101,8 +104,9 @@ class FrameState:
         lows_due = self._tick % self._lows_every == 0
         self._tick += 1
 
-        # The ring is read exactly once per tick.
-        frames = ring.latest(POINT_ONE_PERCENT_WINDOW if lows_due else FPS_FRAMES)
+        # One read of the whole ring. The minute average needs frames older than the
+        # newest 2000; above ~33 FPS those 2000 are less than a minute.
+        frames = ring.latest(POINT_ONE_PERCENT_WINDOW)
         frametimes = [f.frametime_ms for f in frames]
         if lows_due:
             self._point_one_low = point_one_percent_low(frametimes)
@@ -118,7 +122,9 @@ class FrameState:
             pc_latency_ms=pc_latency_ms([f.pc_latency_ms for f in recent], recent_ft),
         )
         new_frames = self._update_graph(frames, frametimes, live=fps is not None)
-        return FrameUpdate(fps, stats, self._graph[0], self._graph[1], new_frames)
+        return FrameUpdate(
+            fps, stats, self._graph[0], self._graph[1], new_frames, fps_last_minute(frames)
+        )
 
     def _update_graph(self, frames: list[FrameSample], frametimes: list[float], live: bool) -> bool:
         """Keep the newest frames for the graph; empty while no frames arrive."""

@@ -27,6 +27,7 @@ class TrayActions(Protocol):
     def toggle_click_through(self) -> None: ...
     def open_settings(self) -> None: ...
     def open_sessions(self) -> None: ...
+    def save_profile(self) -> None: ...
     def quit(self) -> None: ...
 
 
@@ -47,6 +48,8 @@ class PeekyTray:
         )
         self.settings_action = QAction("Einstellungen…", self.menu)
         self.settings_action.triggered.connect(lambda _checked=False: actions.open_settings())
+        self.profile_action = QAction("Profil für dieses Spiel speichern", self.menu)
+        self.profile_action.triggered.connect(lambda _checked=False: actions.save_profile())
         self.sessions_action = QAction("Sessions…", self.menu)
         self.sessions_action.triggered.connect(lambda _checked=False: actions.open_sessions())
         self.about_action = QAction("Über Peeky", self.menu)
@@ -58,6 +61,7 @@ class PeekyTray:
         self.menu.addAction(self.click_through_action)
         self.menu.addSeparator()
         self.menu.addAction(self.settings_action)
+        self.menu.addAction(self.profile_action)
         self.menu.addAction(self.sessions_action)
         self.menu.addSeparator()
         self.menu.addAction(self.about_action)

@@ -21,11 +21,11 @@ PresentMon schreibt CSV auf stdout. Ein Lesethread und ein Sensorthread füllen 
 | M4 | Bedienung | umgesetzt, Prüfung offen |
 | M5 | Sessions und Benchmark | umgesetzt, Prüfung offen |
 | M6 | Release v0.1 | umgesetzt, Prüfung offen |
-| M7 | Gaming-Extras | offen |
+| M7 | Gaming-Extras | umgesetzt, Prüfung offen |
 | M8 | Aussehen | offen |
 | M9 | Anzeige-Check | offen |
 
-Als Nächstes M7. Danach sind M7, M8 und M9 unabhängig, mit zwei Verbindungen: M8.8 braucht M7.3 (Profil wählt ein Theme). Die Farbschwelle „FPS ≥ Hz“ (M8.4) nutzt bis M9.1 die feste Vorgabe 60.
+Als Nächstes M8 oder M9, unabhängig voneinander. M8.8 kann ein Theme wählen, weil M7.3 fertig ist. Die Farbschwelle „FPS ≥ Hz“ (M8.4) nutzt bis M9.1 die feste Vorgabe 60.
 
 ## Rahmen
 
@@ -43,23 +43,22 @@ Jedes Modul ist ein Ordner unter `src/peeky/`. Tests spiegeln den Baum: `src/pee
 
 ```
 src/peeky/
-  app/          main.py · logs.py · paths.py · controller.py
+  app/          main.py · logs.py · paths.py · controller.py · autostart.py
   metrics/      snapshot.py · frames.py · ring.py · fps.py · lows.py · stutter.py · bound.py · latency.py · summary.py · findings.py
   sensors/      system.py · lhm.py · thread.py
-  overlay/      text.py · window.py · tile.py · frame_state.py · graph.py · layouts.py · placement.py
+  overlay/      text.py · window.py · tile.py · frame_state.py · graph.py · layouts.py · placement.py · bubble.py
   capture/      parser.py · presentmon.py · target.py · router.py · session.py
-  settings/     model.py · store.py
+  settings/     model.py · store.py · profiles.py
   hotkeys/      keys.py · manager.py
-  tray/         icon.py · tray.py
-  dialogs/      settings.py · settings_form.py · sessions.py · session_data.py · session_graph.py
+  tray/         icon.py · tray.py · about.py
+  dialogs/      settings.py · settings_form.py · hints.py · sessions.py · session_data.py · session_graph.py
   recording/    database.py · writer.py · benchmark.py · samples.py · export.py
-  notify/       (M7)
+  notify/       triggers.py · gate.py · texts.py · playtime.py · session.py
   display/      screens.py · monitor.py
 ```
 
 Geplant, anlegen erst mit Inhalt:
 
-- M7: `settings/profiles.py`, `notify/`
 - M8: `settings/style.py`, `themes.py`, `theme_store.py`; `overlay/style.py`, `thresholds.py`, `contrast.py`, `sample.py`, `render_cache.py`; `dialogs/appearance.py`, `appearance_form.py`, `preview.py`
 - M9: `metrics/vsync.py`, `dialogs/display_check.py`, Hz und Randlos unter `display/`
 
@@ -163,15 +162,14 @@ Regeln für jede Aufgabe:
 
 **Ziel:** Hinweise, wenn etwas passiert. Auslöser sind reine Funktionen und einzeln abschaltbar.
 
-- [ ] M7.1 `notify/`: Blase unter der Kachel, 4 s sichtbar, höchstens ein Hinweis pro 30 s je Art.
-  - 1%-Low unter 50 % der Ø-FPS der letzten Minute.
-  - GPU ≥ 83 °C oder CPU ≥ 90 °C. Dieselben Schwellen färben ab M8.4 die rote Stufe.
-  - Throttling: GPU-Last > 90 %, Temperatur ≥ Schwelle, Takt < 90 % des Session-Maximums.
-  - VSync (Sync-Intervall > 0), PresentMon verloren, Overlay vermutlich unsichtbar. Die Erkennung dafür kommt aus M9.3 und M9.4; bis dahin bleiben diese drei Auslöser aus.
-- [ ] M7.2 Meme-Modus, Vorgabe aus. Hinweise aus einer Liste in `notify/`, zufällig. Beispiele: „fps fell off 💀“, „GPU is cooking fr“, „1% lows are mid“, „peeky saw that frame drop 👀“. Aus: sachliche Texte.
-- [ ] M7.3 Spielprofile in `settings/`: je Prozessname Layout, Ecke, Hinweise. Aktiv beim Prozesswechsel. Tray: „Profil für dieses Spiel speichern“. Randlos automatisch erst mit M9.
-- [ ] M7.4 Spielzeit-Erinnerung, Vorgabe aus. Nach einstellbarer Zeit (Vorgabe 2 h): mit Meme „touch grass?“, sonst „Du spielst seit 2 Stunden“.
-- [ ] M7.5 Autostart, Vorgabe aus. An: `schtasks /Create /TN Peeky /SC ONLOGON /RL HIGHEST /TR "<Pfad>\Peeky.exe"`. Aus: Aufgabe löschen.
+- [x] M7.1 `notify/`: Blase unter der Kachel, 4 s sichtbar, höchstens ein Hinweis pro 30 s je Art. Zugleich wahr: zuerst 1%-Low, dann Temperatur, dann Throttling, dann Spielzeit. VSync, PresentMon verloren und unsichtbares Overlay bleiben aus, bis M9.3 und M9.4 das erkennen.
+  - 1%-Low unter 50 % der angezeigten (auf die FPS gedeckelten) 1%-Low gegen die Ø-FPS der letzten Minute. Der Tick liest dafür den ganzen Ring. Oberhalb von etwa 166 FPS fasst der Ring keine volle Minute.
+  - GPU ≥ `gpu_temp_limit_c` (83) oder CPU ≥ `cpu_temp_limit_c` (90). Dieselben Felder färben ab M8.4 die rote Stufe.
+  - Throttling: GPU-Last > 90 %, Temperatur ≥ Schwelle, Takt < 90 % des Maximums seit dem aktuellen Ziel. Der Wert, der das Maximum neu setzt, löst nichts aus.
+- [x] M7.2 Meme-Modus, Vorgabe aus. Hinweise aus einer Liste in `notify/texts.py`, zufällig. Beispiele: „fps fell off 💀“, „GPU is cooking fr“, „1% lows are mid“, „peeky saw that frame drop 👀“. Aus: sachliche Texte.
+- [x] M7.3 Spielprofile in `settings/profiles.py`: je Prozessname Layout, Ecke, Hinweis-Schalter. Beim Zielwechsel nur auf dem Overlay, die gespeicherten allgemeinen Settings bleiben. Tray: „Profil für dieses Spiel speichern“. Randlos automatisch erst mit M9.
+- [x] M7.4 Spielzeit-Erinnerung, Vorgabe aus, `playtime_minutes` 120. Einmal pro Zielname. Mit Meme „touch grass?“, sonst „Du spielst seit 2 Stunden.“
+- [x] M7.5 Autostart, Vorgabe aus. An: `schtasks /Create /TN Peeky /SC ONLOGON /RL HIGHEST /F /TR "<Pfad>\Peeky.exe"`. `/F` ersetzt eine vorhandene Aufgabe. Aus: `schtasks /Delete /TN Peeky /F`, eine fehlende Aufgabe gilt als Erfolg. Nur wenn die laufende Datei `Peeky.exe` heißt, und nur beim Umschalten, nicht bei jedem Start.
 
 **Tests:** Throttling, Abklingzeit 30 s, Profilwahl nach Prozessname.
 

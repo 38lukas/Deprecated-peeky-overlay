@@ -117,7 +117,12 @@ def _rows(overlay: OverlayWindow) -> dict[str, str]:
 def test_frame_rows_lows_stutters_limit(app: QApplication) -> None:
     frames = FakeFrames(capacity=10_000)
     now = [100.0]
-    overlay = OverlayWindow(frame_source=frames, clock=lambda: now[0])
+    # The slow frame makes the 1%-low hint true; this test is about the rows.
+    overlay = OverlayWindow(
+        frame_source=frames,
+        clock=lambda: now[0],
+        settings=Settings(hints_enabled=False),
+    )
     assert _rows(overlay) == {"1%-Low": "—", "0,1%-Low": "—", "Stotterer": "—"}
 
     samples = [FrameSample(i * 0.01, 10.0, gpu_busy_ms=9.8) for i in range(200)]
@@ -341,6 +346,72 @@ def test_unmatched_monitor_keeps_current_screen(app: QApplication) -> None:
     unknown = MonitorArea("", PixelRect(5000, 0, 1920, 1080), PixelRect(5000, 0, 1920, 1080), True)
     overlay = OverlayWindow(frame_source=frames, monitor_provider=lambda h: unknown)
     assert (overlay.x(), overlay.y()) == (24, 24)
+
+
+def test_hint_bubble_grows_the_window_and_hides_after_four_seconds(
+    app: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [0.0]
+
+    def snapshot() -> SensorSnapshot:
+        return SensorSnapshot(gpu_temp_c=90.0, timestamp=now[0])
+
+    overlay = OverlayWindow(
+        snapshot_source=snapshot, clock=lambda: now[0], monitor_provider=no_monitor
+    )
+    base = overlay.height()
+    overlay.refresh()
+    assert overlay.bubble_text == "Die GPU ist bei 90 °C."
+    assert overlay.height() > base
+    assert overlay.click_through
+    tile_h = overlay._style.height(overlay.content)
+    sizes: list[tuple[int, int]] = []
+    original = overlay._style.paint
+
+    def spy(painter, content, size, graph):  # type: ignore[no-untyped-def]
+        sizes.append(size)
+        return original(painter, content, size, graph)
+
+    overlay._style.paint = spy
+    assert not overlay.grab().isNull()
+    assert sizes[-1] == (overlay._style.m.width, tile_h)
+    assert sizes[-1][1] < overlay.height()
+
+    updates: list[int] = []
+    monkeypatch.setattr(overlay, "update", lambda: updates.append(1))
+    now[0] = 3.9
+    overlay.refresh()
+    assert overlay.bubble_text == "Die GPU ist bei 90 °C."
+    assert updates == []  # still up; the tile text did not change
+    now[0] = 4.0
+    overlay.refresh()
+    assert overlay.bubble_text is None
+    assert overlay.height() == base
+    assert updates == [1]
+
+
+def test_stale_temperature_does_not_hint(app: QApplication) -> None:
+    snapshot = SensorSnapshot(gpu_temp_c=100.0, timestamp=0.0)
+    overlay = OverlayWindow(
+        snapshot_source=lambda: snapshot, clock=lambda: 10.0, monitor_provider=no_monitor
+    )
+    overlay.refresh()
+    assert overlay.bubble_text is None
+
+
+def test_on_target_fires_only_when_the_name_changes(app: QApplication) -> None:
+    frames = FakeFrames()
+    seen: list[str | None] = []
+    overlay = OverlayWindow(frame_source=frames, clock=lambda: 100.0, monitor_provider=no_monitor)
+    overlay.set_on_target(seen.append)
+    overlay.refresh()
+    assert seen == []
+    frames.state = CaptureStatus("Game.exe", None)
+    overlay.refresh()
+    overlay.refresh()
+    frames.state = CaptureStatus(None, None)
+    overlay.refresh()
+    assert seen == ["Game.exe", None]
 
 
 def test_monitor_timer_runs_twice_per_second(app: QApplication) -> None:

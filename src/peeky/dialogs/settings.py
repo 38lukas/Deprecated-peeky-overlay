@@ -24,12 +24,14 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
+from peeky.dialogs.hints import HintGroup
 from peeky.dialogs.settings_form import (
     METRIC_LABELS,
     FormValues,
@@ -47,7 +49,7 @@ TITLE = "Peeky – Einstellungen"
 class SettingsController(Protocol):
     @property
     def settings(self) -> Settings: ...
-    def apply(self, settings: Settings) -> None: ...
+    def apply(self, settings: Settings) -> str | None: ...
 
 
 class SettingsDialog(QDialog):
@@ -63,6 +65,8 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._build_metrics())
         layout.addWidget(self._build_overlay())
         layout.addWidget(self._build_process())
+        self.hints = HintGroup()
+        layout.addWidget(self.hints)
         layout.addWidget(self._build_hotkeys())
 
         self.buttons = QDialogButtonBox(
@@ -165,6 +169,7 @@ class SettingsDialog(QDialog):
         self.scale_spin.setValue(form.scale_percent)
         self.benchmark_spin.setValue(form.benchmark_seconds)
         self.process_edit.setText(form.pinned_process)
+        self.hints.load(form)
         self._reset_position = False
         self._show_position(settings)
 
@@ -179,13 +184,21 @@ class SettingsDialog(QDialog):
             pinned_process=self.process_edit.text(),
             benchmark_seconds=self.benchmark_spin.value(),
             reset_position=self._reset_position,
+            **self.hints.values(),
         )
 
     def apply_changes(self) -> None:
-        """Hand the form to the controller, merged into the settings current right now."""
+        """Hand the form to the controller, merged into the settings current right now.
+
+        Autostart can fail (the build is not ``Peeky.exe``, or ``schtasks`` refused).
+        The controller leaves ``autostart`` unchanged then and returns the German text;
+        the box is shown here so the controller stays free of Qt.
+        """
         settings = settings_from_form(self.form_values(), self._controller.settings)
-        self._controller.apply(settings)
+        message = self._controller.apply(settings)
         self.load(self._controller.settings)
+        if message:
+            QMessageBox.information(self, "Autostart", message)
 
     # --- events -----------------------------------------------------------------------
 

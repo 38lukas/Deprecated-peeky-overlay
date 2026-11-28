@@ -12,7 +12,7 @@ from peeky.dialogs.settings_form import (
     settings_from_form,
 )
 from peeky.hotkeys.keys import HOTKEYS
-from peeky.settings import Corner, FreePosition, Layout, MetricToggles, Settings
+from peeky.settings import Corner, FreePosition, GameProfile, Layout, MetricToggles, Settings
 
 
 def _with(form: FormValues, **changes: object) -> FormValues:
@@ -107,6 +107,40 @@ def test_reset_position_drops_free_position() -> None:
     new = settings_from_form(form, current)
     assert new.free_position is None
     assert new.corner is current.corner
+
+
+def test_hint_fields_round_trip_and_profiles_stay() -> None:
+    profile = GameProfile(layout=Layout.COMPACT, hint_playtime=True)
+    current = Settings(
+        profiles={"Game.exe": profile},
+        hint_playtime=True,
+        playtime_minutes=30,
+        gpu_temp_limit_c=80,
+        meme_mode=True,
+        autostart=True,
+        overlay_visible=False,
+    )
+    form = form_from_settings(current)
+    assert form.hint_playtime is True
+    assert form.playtime_minutes == 30
+    assert form.gpu_temp_limit_c == 80
+    assert form.meme_mode is True
+    assert form.autostart is True
+    edited = _with(form, hint_low=False, cpu_temp_limit_c=100, meme_mode=False)
+    new = settings_from_form(edited, current)
+    assert new.hint_low is False
+    assert new.cpu_temp_limit_c == 100
+    assert new.meme_mode is False
+    assert new.playtime_minutes == 30
+    assert new.autostart is True
+    assert new.profiles == current.profiles
+    assert new.overlay_visible is False
+
+
+def test_hint_bounds_come_from_the_model() -> None:
+    assert int_bounds("gpu_temp_limit_c") == (50, 110)
+    assert int_bounds("cpu_temp_limit_c") == (50, 110)
+    assert int_bounds("playtime_minutes") == (15, 720)
 
 
 def test_fields_not_in_the_form_come_from_current() -> None:

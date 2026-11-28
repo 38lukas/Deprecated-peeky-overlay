@@ -4,11 +4,20 @@ from pathlib import Path
 import pytest
 from loguru import logger
 
+from peeky.app.autostart import NEEDS_BUILT_EXE, CommandResult, create_arguments, delete_arguments
 from peeky.app.controller import AppController
 from peeky.capture import CaptureStatus
 from peeky.hotkeys.keys import HotkeyAction
 from peeky.recording import Phase, SessionKind
-from peeky.settings import Corner, FreePosition, Layout, Settings, SettingsStore, load_settings
+from peeky.settings import (
+    Corner,
+    FreePosition,
+    GameProfile,
+    Layout,
+    Settings,
+    SettingsStore,
+    load_settings,
+)
 
 
 class FakeOverlay:
@@ -81,6 +90,9 @@ def make(
     recorder: FakeRecorder | None = None,
     sessions: FakeSessions | None = None,
     clock: Callable[[], float] | None = None,
+    *,
+    executable: str | None = None,
+    task_runner: Callable | None = None,
 ):
     store = SettingsStore(tmp_path / "settings.json")
     overlay, capture, sensors = FakeOverlay(), FakeCapture(), FakeSensors()
@@ -93,7 +105,15 @@ def make(
         quit_app=lambda: quits.append(1),
         recorder=recorder,
         sessions=sessions,
-        **({} if clock is None else {"clock": clock}),
+        **{
+            key: value
+            for key, value in {
+                "clock": clock,
+                "executable": executable,
+                "task_runner": task_runner,
+            }.items()
+            if value is not None
+        },
     )
     seen: list[Settings] = []
     controller.add_listener(seen.append)
@@ -305,6 +325,103 @@ def test_benchmark_ignored_during_a_manual_recording(tmp_path: Path) -> None:
     assert overlay.visible == [False]
     assert recorder.started == []
     assert controller.overlay_banner(5.0) is None
+
+
+def test_profile_changes_the_overlay_and_leaves_the_store(tmp_path: Path) -> None:
+    controller, store, overlay, *_ = make(tmp_path)
+    store.update(
+        free_position=FreePosition(x=0.4, y=0.6),
+        profiles={
+            "Game.exe": GameProfile(
+                layout=Layout.COMPACT, corner=Corner.BOTTOM_RIGHT, hint_low=False
+            )
+        },
+    )
+    controller.on_target("game.EXE")
+    assert store.settings.layout is Layout.STANDARD
+    assert store.settings.free_position == FreePosition(x=0.4, y=0.6)
+    shown = overlay.applied[-1]
+    assert shown.layout is Layout.COMPACT
+    assert shown.corner is Corner.BOTTOM_RIGHT
+    assert shown.hint_low is False
+    assert shown.free_position is None
+
+    controller.on_target("other.exe")
+    assert overlay.applied[-1].layout is Layout.STANDARD
+    assert overlay.applied[-1].free_position == FreePosition(x=0.4, y=0.6)
+
+    # OK writes the globals onto the overlay. The profile returns on the next switch.
+    controller.on_target("Game.exe")
+    controller.apply(store.settings.model_copy(update={"scale_percent": 130}))
+    assert overlay.applied[-1].layout is Layout.STANDARD
+    assert overlay.applied[-1].scale_percent == 130
+    controller.on_target(None)
+    controller.on_target("Game.exe")
+    assert overlay.applied[-1].layout is Layout.COMPACT
+
+
+def test_save_profile_uses_the_effective_values_and_does_nothing_without_a_target(
+    tmp_path: Path,
+) -> None:
+    controller, store, overlay, *_ = make(tmp_path)
+    messages: list[str] = []
+    handler = logger.add(lambda message: messages.append(str(message)), level="INFO")
+    try:
+        controller.save_profile()
+    finally:
+        logger.remove(handler)
+    assert store.settings.profiles == {}
+    assert any("profile not saved" in message for message in messages)
+
+    store.update(profiles={"Game.exe": GameProfile(layout=Layout.COMPACT)})
+    controller.on_target("Game.exe")
+    assert overlay.applied[-1].layout is Layout.COMPACT
+    controller.save_profile()
+    assert store.settings.layout is Layout.STANDARD
+    assert store.settings.profiles["Game.exe"].layout is Layout.COMPACT
+    assert len(overlay.applied) == 1  # saving does not push settings onto the overlay again
+
+
+def test_autostart_runs_only_when_the_switch_changes(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def runner(args: list[str]) -> CommandResult:
+        calls.append(args)
+        return CommandResult(0)
+
+    controller, store, *_ = make(
+        tmp_path, executable=r"C:\Program Files\Peeky.exe", task_runner=runner
+    )
+    controller.apply(Settings(layout=Layout.COMPACT))
+    assert calls == []
+    assert store.settings.autostart is False
+
+    message = controller.apply(store.settings.model_copy(update={"autostart": True}))
+    assert message is None
+    assert calls == [create_arguments(r"C:\Program Files\Peeky.exe")]
+    assert store.settings.autostart is True
+
+    controller.apply(store.settings.model_copy(update={"scale_percent": 140}))
+    assert calls == [create_arguments(r"C:\Program Files\Peeky.exe")]  # switch did not change
+
+    message = controller.apply(store.settings.model_copy(update={"autostart": False}))
+    assert message is None
+    assert calls[-1] == delete_arguments()
+    assert store.settings.autostart is False
+
+
+def test_autostart_from_python_is_not_saved(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+    controller, store, *_ = make(
+        tmp_path,
+        executable=r"C:\Python\python.exe",
+        task_runner=lambda args: calls.append(args) or CommandResult(0),
+    )
+    message = controller.apply(Settings(layout=Layout.BENCHMARK, autostart=True))
+    assert message == NEEDS_BUILT_EXE
+    assert calls == []
+    assert store.settings.autostart is False
+    assert store.settings.layout is Layout.BENCHMARK
 
 
 def test_benchmark_without_a_recorder_logs_and_does_nothing(tmp_path: Path) -> None:

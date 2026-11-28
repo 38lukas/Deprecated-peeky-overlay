@@ -69,6 +69,16 @@ class FormValues:
     pinned_process: str = ""  # empty = pick the game automatically
     benchmark_seconds: int = 60
     reset_position: bool = False  # drop a dragged free position
+    hints_enabled: bool = True
+    hint_low: bool = True
+    hint_temp: bool = True
+    hint_throttle: bool = True
+    hint_playtime: bool = False
+    gpu_temp_limit_c: int = 83
+    cpu_temp_limit_c: int = 90
+    playtime_minutes: int = 120
+    meme_mode: bool = False
+    autostart: bool = False
 
 
 def form_from_settings(settings: Settings) -> FormValues:
@@ -81,6 +91,16 @@ def form_from_settings(settings: Settings) -> FormValues:
         scale_percent=settings.scale_percent,
         pinned_process=settings.pinned_process or "",
         benchmark_seconds=settings.benchmark_seconds,
+        hints_enabled=settings.hints_enabled,
+        hint_low=settings.hint_low,
+        hint_temp=settings.hint_temp,
+        hint_throttle=settings.hint_throttle,
+        hint_playtime=settings.hint_playtime,
+        gpu_temp_limit_c=settings.gpu_temp_limit_c,
+        cpu_temp_limit_c=settings.cpu_temp_limit_c,
+        playtime_minutes=settings.playtime_minutes,
+        meme_mode=settings.meme_mode,
+        autostart=settings.autostart,
     )
 
 
@@ -101,6 +121,16 @@ def settings_from_form(form: FormValues, current: Settings) -> Settings:
         scale_percent=form.scale_percent,
         pinned_process=form.pinned_process,
         benchmark_seconds=form.benchmark_seconds,
+        hints_enabled=form.hints_enabled,
+        hint_low=form.hint_low,
+        hint_temp=form.hint_temp,
+        hint_throttle=form.hint_throttle,
+        hint_playtime=form.hint_playtime,
+        gpu_temp_limit_c=form.gpu_temp_limit_c,
+        cpu_temp_limit_c=form.cpu_temp_limit_c,
+        playtime_minutes=form.playtime_minutes,
+        meme_mode=form.meme_mode,
+        autostart=form.autostart,
     )
     if form.reset_position or form.corner != current.corner:
         data["free_position"] = None

@@ -40,6 +40,9 @@ class FakeActions:
     def open_sessions(self) -> None:
         self.calls.append("open_sessions")
 
+    def save_profile(self) -> None:
+        self.calls.append("save_profile")
+
     def quit(self) -> None:
         self.calls.append("quit")
 
@@ -68,6 +71,7 @@ def test_menu_texts_are_german_and_call_the_controller(app: QApplication) -> Non
         "Klicks durchlassen",
         "sep",
         "Einstellungen…",
+        "Profil für dieses Spiel speichern",
         "Sessions…",
         "sep",
         "Über Peeky",
@@ -82,12 +86,14 @@ def test_menu_texts_are_german_and_call_the_controller(app: QApplication) -> Non
     tray.overlay_action.trigger()
     tray.click_through_action.trigger()
     tray.settings_action.trigger()
+    tray.profile_action.trigger()
     tray.sessions_action.trigger()
     tray.quit_action.trigger()
     assert actions.calls == [
         "toggle_overlay",
         "toggle_click_through",
         "open_settings",
+        "save_profile",
         "open_sessions",
         "quit",
     ]
