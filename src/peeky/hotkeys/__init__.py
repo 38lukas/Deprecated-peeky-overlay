@@ -1,6 +1,6 @@
 """Global hotkeys via RegisterHotKey, no keyboard hooks (M4.2).
 
-- ``keys``: the hotkey table (Ctrl+Shift + F8..F11) with German labels, pure
+- ``keys``: the hotkey table (Ctrl + F8..F11) with German labels, pure
 - ``manager``: ``HotkeyManager`` (register, unregister, WM_HOTKEY -> action) and the
   hidden ``HotkeyWindow`` that receives WM_HOTKEY
 """

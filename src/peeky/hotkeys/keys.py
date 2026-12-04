@@ -1,6 +1,6 @@
 """The hotkey table (M4.2). Pure: no Win32, no Qt.
 
-All hotkeys use Ctrl+Shift. Settings sit on F8, not F12: Windows reserves F12 for the
+All hotkeys use Ctrl. Settings sit on F8, not F12: Windows reserves F12 for the
 debugger. All four keys are active: F9 shows the overlay, F10 toggles click-through,
 F11 starts and stops a recording, F8 opens settings. New keys go at the end so the ids
 of the others stay.
@@ -17,7 +17,7 @@ MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
 MOD_NOREPEAT = 0x4000  # holding the key down fires once, not repeatedly
 
-MODIFIERS = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
+MODIFIERS = MOD_CONTROL | MOD_NOREPEAT
 
 WM_HOTKEY = 0x0312
 
@@ -50,7 +50,7 @@ class Hotkey:
 
     @property
     def label(self) -> str:
-        """Key combination in German, e.g. ``"Strg+Umschalt+F9"``."""
+        """Key combination in German, e.g. ``"Strg+F9"``."""
         return key_label(self.modifiers, self.vk)
 
 

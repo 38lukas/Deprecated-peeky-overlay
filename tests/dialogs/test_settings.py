@@ -149,7 +149,7 @@ def test_ok_does_not_undo_a_hotkey_pressed_meanwhile(app: QApplication) -> None:
 def test_hotkey_list_is_shown(app: QApplication) -> None:
     dialog = SettingsDialog(FakeController())
     texts = {label.text() for label in dialog.findChildren(QLabel)}
-    assert {"Strg+Umschalt+F8", "Einstellungen", "Aufnahme starten/stoppen"} <= texts
+    assert {"Strg+F8", "Einstellungen", "Aufnahme starten/stoppen"} <= texts
 
 
 def test_dialog_is_non_modal_and_does_not_quit_on_close(app: QApplication) -> None:

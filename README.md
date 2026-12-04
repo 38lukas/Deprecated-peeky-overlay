@@ -28,7 +28,7 @@ Onefile-Exes werden manchmal vom Virenscanner gemeldet.
 
 ## Bedienung
 
-Alle Tastenkürzel mit Strg+Umschalt:
+Alle Tastenkürzel mit Strg:
 
 | Taste | Wirkung |
 | --- | --- |

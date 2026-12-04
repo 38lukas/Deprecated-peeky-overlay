@@ -33,11 +33,11 @@ class PeekyTray:
         self.menu = QMenu()
 
         self.overlay_action = QAction("Overlay anzeigen", self.menu, checkable=True)
-        self.overlay_action.setToolTip("Strg+Umschalt+F9")
+        self.overlay_action.setToolTip("Strg+F9")
         self.overlay_action.triggered.connect(lambda _checked=False: actions.toggle_overlay())
         self.click_through_action = QAction("Klicks durchlassen", self.menu, checkable=True)
         self.click_through_action.setToolTip(
-            "Aus: Kachel lässt sich mit der Maus verschieben (Strg+Umschalt+F10)"
+            "Aus: Kachel lässt sich mit der Maus verschieben (Strg+F10)"
         )
         self.click_through_action.triggered.connect(
             lambda _checked=False: actions.toggle_click_through()

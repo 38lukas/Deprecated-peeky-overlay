@@ -54,7 +54,7 @@ def test_busy_key_is_logged_by_name_and_the_rest_still_registers(logs: list[str]
         HotkeyAction.OPEN_SETTINGS,
         HotkeyAction.RECORD,
     }
-    assert any("Strg+Umschalt+F9" in m for m in logs)
+    assert any("Strg+F9" in m for m in logs)
 
 
 def test_wm_hotkey_id_runs_the_right_action() -> None:

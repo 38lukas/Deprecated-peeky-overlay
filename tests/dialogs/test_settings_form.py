@@ -94,9 +94,9 @@ def test_out_of_range_values_are_rejected() -> None:
 def test_hotkey_hints_list_all_keys_active_first() -> None:
     hints = hotkey_hints()
     assert len(hints) == len(HOTKEYS)
-    assert hints[0] == ("Strg+Umschalt+F9", "Overlay ein/aus")
-    assert ("Strg+Umschalt+F11", "Aufnahme starten/stoppen") in hints
-    assert hints[-1] == ("Strg+Umschalt+F8", "Einstellungen")
+    assert hints[0] == ("Strg+F9", "Overlay ein/aus")
+    assert ("Strg+F11", "Aufnahme starten/stoppen") in hints
+    assert hints[-1] == ("Strg+F8", "Einstellungen")
     assert all("ab M5" not in description for _, description in hints)
 
 

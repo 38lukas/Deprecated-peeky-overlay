@@ -85,7 +85,7 @@ def main() -> None:
         overlay.show()
         logger.info("Overlay shown at ({}, {})", overlay.x(), overlay.y())
     else:
-        logger.info("Overlay hidden by settings; Ctrl+Shift+F9 or the tray shows it")
+        logger.info("Overlay hidden by settings; Ctrl+F9 or the tray shows it")
 
     sys.exit(app.exec())
 

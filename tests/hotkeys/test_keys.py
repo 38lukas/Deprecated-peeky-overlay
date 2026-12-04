@@ -4,7 +4,6 @@ from peeky.hotkeys.keys import (
     MOD_ALT,
     MOD_CONTROL,
     MOD_NOREPEAT,
-    MOD_SHIFT,
     HotkeyAction,
     hotkey_by_id,
     key_label,
@@ -15,9 +14,9 @@ def by_action(action: HotkeyAction):
     return next(h for h in HOTKEYS if h.action == action)
 
 
-def test_all_hotkeys_use_ctrl_shift_without_repeat() -> None:
+def test_all_hotkeys_use_ctrl_without_repeat() -> None:
     for hotkey in HOTKEYS:
-        assert hotkey.modifiers == MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT
+        assert hotkey.modifiers == MOD_CONTROL | MOD_NOREPEAT
         assert not hotkey.modifiers & MOD_ALT
 
 
@@ -32,8 +31,8 @@ def test_function_keys_f8_to_f11_and_settings_on_f8_not_f12() -> None:
 
 
 def test_labels_are_german() -> None:
-    assert by_action(HotkeyAction.TOGGLE_OVERLAY).label == "Strg+Umschalt+F9"
-    assert by_action(HotkeyAction.OPEN_SETTINGS).label == "Strg+Umschalt+F8"
+    assert by_action(HotkeyAction.TOGGLE_OVERLAY).label == "Strg+F9"
+    assert by_action(HotkeyAction.OPEN_SETTINGS).label == "Strg+F8"
     assert key_label(MOD_ALT, 0x41) == "Alt+A"
 
 
