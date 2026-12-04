@@ -1,15 +1,14 @@
-"""Sessions dialog (M5.5): list, frametime graph, note, delete, findings, CSV.
+"""Sessions dialog (M5.5): list, frametime graph, note, delete.
 
 A normal non-modal window. ``SessionsDialogHost`` keeps a single instance;
 opening it again raises that window and reloads the list. The table texts come
-only from ``session_line``. One selected session shows its graph, findings and
-note; two show a side-by-side comparison.
+only from ``session_line``. One selected session shows its graph and note; two
+show a side-by-side comparison.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from loguru import logger
 from PySide6.QtCore import QItemSelectionModel, Qt
@@ -17,7 +16,6 @@ from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
-    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -34,15 +32,12 @@ from PySide6.QtWidgets import (
 from peeky.dialogs.session_data import (
     SessionLine,
     condense_frames,
-    csv_file_name,
-    findings_text,
     series_title,
     session_line,
 )
 from peeky.dialogs.session_graph import SessionGraph
-from peeky.metrics import FrameSample, SensorSnapshot, Summary, findings, summarize
+from peeky.metrics import Summary, summarize
 from peeky.recording.database import FrameRow, SessionDatabase, SessionRecord
-from peeky.recording.export import export_session_csv
 from peeky.recording.samples import duration_s, frame_sample, sensor_snapshot
 
 TITLE = "Peeky – Sessions"
@@ -59,8 +54,6 @@ class _SessionView:
     record: SessionRecord
     summary: Summary
     frames: tuple[FrameRow, ...]
-    samples: tuple[FrameSample, ...]
-    sensors: tuple[SensorSnapshot, ...]
 
 
 class SessionsDialog(QDialog):
@@ -95,20 +88,17 @@ class SessionsDialog(QDialog):
         self.hint_label = QLabel(SELECT_TEXT)
         self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.hint_label.setWordWrap(True)
-        self.single_page, self.single_graph, self.single_findings = _graph_column()
+        self.single_graph = SessionGraph()
         self.compare_page = QWidget()
         compare_row = QHBoxLayout(self.compare_page)
         compare_row.setContentsMargins(0, 0, 0, 0)
-        left, graph_a, findings_a = _graph_column()
-        right, graph_b, findings_b = _graph_column()
-        compare_row.addWidget(left)
-        compare_row.addWidget(right)
-        self.compare_graphs = (graph_a, graph_b)
-        self.compare_findings = (findings_a, findings_b)
+        self.compare_graphs = (SessionGraph(), SessionGraph())
+        for graph in self.compare_graphs:
+            compare_row.addWidget(graph)
 
         self.stack = QStackedWidget()
         self.stack.addWidget(self.hint_label)
-        self.stack.addWidget(self.single_page)
+        self.stack.addWidget(self.single_graph)
         self.stack.addWidget(self.compare_page)
         self.stack.setMinimumHeight(200)
 
@@ -118,8 +108,6 @@ class SessionsDialog(QDialog):
         self.note_button.clicked.connect(self.save_note)
         self.delete_button = QPushButton("Löschen")
         self.delete_button.clicked.connect(self.delete_selected)
-        self.csv_button = QPushButton("CSV exportieren…")
-        self.csv_button.clicked.connect(self._export_csv)
         self.refresh_button = QPushButton("Aktualisieren")
         self.refresh_button.clicked.connect(self.reload)
         self.close_button = QPushButton("Schließen")
@@ -127,7 +115,6 @@ class SessionsDialog(QDialog):
         for button in (
             self.note_button,
             self.delete_button,
-            self.csv_button,
             self.refresh_button,
             self.close_button,
         ):
@@ -138,7 +125,6 @@ class SessionsDialog(QDialog):
         note_row.addWidget(self.note_button)
         buttons = QHBoxLayout()
         buttons.addWidget(self.delete_button)
-        buttons.addWidget(self.csv_button)
         buttons.addStretch(1)
         buttons.addWidget(self.refresh_button)
         buttons.addWidget(self.close_button)
@@ -196,38 +182,13 @@ class SessionsDialog(QDialog):
         box.exec()
         return box.clickedButton() is yes
 
-    def export_session(self, session_id: int, path: Path) -> int:
-        """Write one session's frames and sensors as CSV. Return the data-row count."""
-        frames = self._database.frames(session_id)
-        sensors = self._database.sensors(session_id)
-        count = export_session_csv(Path(path), frames, sensors)
-        logger.info("Exported session {} ({} rows) to {}", session_id, count, path)
-        return count
-
-    def _export_csv(self) -> None:
-        ids = self._selected_ids()
-        if len(ids) != 1:
-            return
-        view = self._views.get(ids[0])
-        if view is None:
-            return
-        chosen, _chosen_filter = QFileDialog.getSaveFileName(
-            self,
-            "CSV exportieren",
-            csv_file_name(view.record),
-            "CSV (*.csv)",
-        )
-        if not chosen:
-            return
-        self.export_session(ids[0], Path(chosen))
-
     def _load_view(self, record: SessionRecord) -> _SessionView:
         frames = tuple(self._database.frames(record.id))
         sensor_rows = self._database.sensors(record.id)
-        samples = tuple(frame_sample(row) for row in frames)
-        sensors = tuple(sensor_snapshot(row) for row in sensor_rows)
+        samples = [frame_sample(row) for row in frames]
+        sensors = [sensor_snapshot(row) for row in sensor_rows]
         summary = summarize(samples, sensors, duration_s=duration_s(record))
-        return _SessionView(record, summary, frames, samples, sensors)
+        return _SessionView(record, summary, frames)
 
     def _fill_table(self, records: list[SessionRecord], keep: set[int]) -> None:
         table = self.table
@@ -264,7 +225,6 @@ class SessionsDialog(QDialog):
         count = len(views)
         self.note_edit.setEnabled(count == 1)
         self.note_button.setEnabled(count == 1)
-        self.csv_button.setEnabled(count == 1)
         self.delete_button.setEnabled(count >= 1)
         if count == 0:
             self.note_edit.clear()
@@ -279,33 +239,17 @@ class SessionsDialog(QDialog):
         if count == 1:
             view = views[0]
             self.note_edit.setText(view.record.note)
-            self._show_graph(self.single_graph, self.single_findings, view, prefix_game=False)
-            self.stack.setCurrentWidget(self.single_page)
+            self._show_graph(self.single_graph, view)
+            self.stack.setCurrentWidget(self.single_graph)
             return
         self.note_edit.clear()
-        for graph, label, view in zip(
-            self.compare_graphs, self.compare_findings, views, strict=True
-        ):
-            self._show_graph(graph, label, view, prefix_game=True)
+        for graph, view in zip(self.compare_graphs, views, strict=True):
+            self._show_graph(graph, view)
         self.stack.setCurrentWidget(self.compare_page)
 
-    def _show_graph(
-        self,
-        graph: SessionGraph,
-        label: QLabel,
-        view: _SessionView,
-        *,
-        prefix_game: bool,
-    ) -> None:
+    def _show_graph(self, graph: SessionGraph, view: _SessionView) -> None:
         line = session_line(view.record, view.summary)
         graph.set_series(series_title(line), condense_frames(view.frames))
-        label.setText(
-            findings_text(
-                view.record.process_name,
-                findings(view.samples, view.sensors),
-                prefix_game=prefix_game,
-            )
-        )
 
     def _selected_ids(self) -> list[int]:
         rows = sorted({index.row() for index in self.table.selectedIndexes()})
@@ -342,20 +286,6 @@ class SessionsDialogHost:
         self.dialog.raise_()
         self.dialog.activateWindow()
         return self.dialog
-
-
-def _graph_column() -> tuple[QWidget, SessionGraph, QLabel]:
-    column = QWidget()
-    layout = QVBoxLayout(column)
-    layout.setContentsMargins(0, 0, 0, 0)
-    graph = SessionGraph()
-    label = QLabel()
-    label.setWordWrap(True)
-    label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-    layout.addWidget(graph, 1)
-    layout.addWidget(label)
-    return column, graph, label
 
 
 def _cells(line: SessionLine) -> tuple[str, str, str, str, str, str]:

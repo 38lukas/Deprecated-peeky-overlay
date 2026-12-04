@@ -1,4 +1,4 @@
-"""Frames per second from frametimes (M2.2, minute average M7.1).
+"""Frames per second from frametimes (M2.2).
 
 FPS come from the frametimes themselves, not from when lines arrive: the PresentMon
 pipe delivers lines in bursts, so counting arrivals per second would jump around.
@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from typing import Protocol
 
 NO_FRAMES_AFTER_S = 1.0
 # A frame this long is a pause (game minimised, pause menu, target back in front), not a
@@ -40,40 +39,6 @@ def live_fps(
     if last_frame_at is None or now - last_frame_at > no_frames_after_s:
         return None
     return fps_last_second(frametimes_ms)
-
-
-class _TimedFrame(Protocol):
-    """What ``fps_last_minute`` reads off a frame. ``FrameSample`` satisfies this."""
-
-    timestamp_s: float
-    frametime_ms: float
-
-
-def fps_last_minute(frames: Sequence[_TimedFrame], window_s: float = 60.0) -> float | None:
-    """Average FPS over frames whose PresentMon time is within ``window_s`` of the newest.
-
-    A frame counts when ``newest - timestamp_s`` is at most ``window_s`` (the frame exactly
-    ``window_s`` ago counts). FPS = count × 1000 / sum of frametimes. Invalid frametimes
-    are skipped, the same rule as ``fps_last_second``. A history shorter than the window
-    uses the frames that are there. No usable frame → ``None``.
-    """
-    if not frames:
-        return None
-    newest = max(frame.timestamp_s for frame in frames)
-    cutoff = newest - window_s
-    total = 0.0
-    count = 0
-    for frame in frames:
-        if frame.timestamp_s < cutoff:
-            continue
-        frametime = frame.frametime_ms
-        if not (frametime > 0 and math.isfinite(frametime)):
-            continue
-        total += frametime
-        count += 1
-    if count == 0:
-        return None
-    return count * 1000.0 / total
 
 
 def fps_last_second(frametimes_ms: Sequence[float], window_ms: float = 1000.0) -> float | None:

@@ -107,7 +107,7 @@ class PresentMonProcess:
         self._callback_errors = 0
         self.starts = 0  # how often a PresentMon process was launched
         # True once PresentMon is missing, gave up after its restart or the reader crashed:
-        # no more frames until the next ``start`` (M7.1 hint "PresentMon läuft nicht mehr").
+        # no more frames until the next ``start``.
         self.gave_up = False
 
     def start(self) -> bool:

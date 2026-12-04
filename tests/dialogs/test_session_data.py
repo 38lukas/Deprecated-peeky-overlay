@@ -7,7 +7,6 @@ import pytest
 from peeky.dialogs.session_data import (
     SeriesPoint,
     condense_frames,
-    csv_file_name,
     session_line,
 )
 from peeky.metrics import Summary
@@ -51,7 +50,7 @@ def _record(
     )
 
 
-def test_session_line_for_a_finished_benchmark() -> None:
+def test_session_line_for_a_stored_benchmark_session() -> None:
     started = datetime(2026, 11, 28, 18, 5, tzinfo=UTC)
     record = _record(started, ended_at=started + timedelta(seconds=60))
     # Wall clock is 60 s; a different summary duration must not win.
@@ -73,13 +72,6 @@ def test_session_line_open_session_uses_summary_duration() -> None:
     assert line.duration == "00:12"
     assert line.fps == "—"
     assert line.low == "—"
-
-
-def test_csv_file_name_uses_the_local_start() -> None:
-    started = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
-    record = _record(started, ended_at=None, process_name="cs2.exe")
-    stamp = started.astimezone().strftime("%Y%m%d-%H%M")
-    assert csv_file_name(record) == f"Peeky-cs2.exe-{stamp}.csv"
 
 
 def test_condense_empty_is_empty() -> None:

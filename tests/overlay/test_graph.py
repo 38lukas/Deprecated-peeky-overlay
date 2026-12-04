@@ -17,13 +17,19 @@ from peeky.overlay.graph import (
     GraphGeometry,
     Rect,
     Tone,
-    draw_frame_graph,
+    draw_graph_background,
+    draw_graph_series,
     graph_geometry,
     tone_for,
 )
-from peeky.settings import GraphStyle
 
 RECT = Rect(10.0, 20.0, 239.0, 50.0)  # 1 px per slot, bottom at y = 70
+
+
+def draw(painter: QPainter, g: GraphGeometry, colors: GraphColors = DEFAULT_GRAPH_COLORS) -> None:
+    """Both passes in the tile's order."""
+    draw_graph_background(painter, g.rect, colors, g.reference_y)
+    draw_graph_series(painter, g, colors)
 
 
 def test_highest_value_on_top_and_zero_at_bottom() -> None:
@@ -99,7 +105,7 @@ def test_draw_runs_on_image(frametimes: list[float]) -> None:
     image.fill(0)
     painter = QPainter(image)
     flags = [i == 2 for i in range(len(frametimes))]
-    draw_frame_graph(painter, graph_geometry(frametimes, flags, RECT))
+    draw(painter, graph_geometry(frametimes, flags, RECT))
     painter.end()
     assert image.pixel(100, 60) != 0  # background filled
 
@@ -109,7 +115,7 @@ def _paint(geometry: GraphGeometry, colors: GraphColors) -> QImage:
     image.fill(0)
     painter = QPainter(image)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-    draw_frame_graph(painter, geometry, colors)
+    draw(painter, geometry, colors)
     painter.end()
     return image
 
@@ -142,37 +148,6 @@ def test_bad_segment_uses_palette_bad_color() -> None:
     assert spot is not None
     default = _paint(geometry, DEFAULT_GRAPH_COLORS).pixelColor(*spot)
     assert (default.red(), default.green(), default.blue()) != (0, 0, 255)
-
-
-def test_bars_use_a_custom_bad_color_and_hidden_reference_does_not_throw() -> None:
-    _app = QApplication.instance() or QApplication([])
-    rect = Rect(0.0, 0.0, 100.0, 80.0)
-    geometry = graph_geometry([80.0], [False], rect, frames=2)
-    assert geometry.tones == (Tone.BAD,)
-    blue = replace(DEFAULT_GRAPH_COLORS, bad=QColor(0, 0, 255))
-    image = QImage(160, 120, QImage.Format.Format_ARGB32)
-    image.fill(0)
-    painter = QPainter(image)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-    draw_frame_graph(
-        painter,
-        geometry,
-        blue,
-        style=GraphStyle.BARS,
-        show_reference=False,
-        show_stutter_marks=False,
-    )
-    painter.end()
-    found = any(
-        image.pixelColor(x, y).getRgb() == (0, 0, 255, 255)
-        for y in range(image.height())
-        for x in range(image.width())
-    )
-    assert found
-    # The default line call stays valid with the reference switched off.
-    painter = QPainter(image)
-    draw_frame_graph(painter, geometry, show_reference=False)
-    painter.end()
 
 
 def test_default_graph_colors_match_peeky() -> None:

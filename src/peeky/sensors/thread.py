@@ -72,16 +72,6 @@ class SensorThread:
         self._thread: threading.Thread | None = None
         self._errors = 0
 
-    @property
-    def interval_s(self) -> float:
-        return self._interval_s
-
-    def set_interval_s(self, interval_s: float) -> None:
-        """Change the reading interval; takes effect after the current wait (M4)."""
-        if interval_s <= 0:
-            raise ValueError(f"interval must be positive, got {interval_s}")
-        self._interval_s = interval_s  # a float assignment is atomic; the thread rereads it
-
     def snapshot(self) -> SensorSnapshot:
         """Newest snapshot; empty (all ``None``) until the first reading is done."""
         with self._lock:

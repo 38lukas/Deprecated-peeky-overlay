@@ -3,8 +3,7 @@
 from peeky.metrics import SensorSnapshot
 from peeky.overlay.coloring import apply_levels
 from peeky.overlay.text import FrameStats, overlay_text
-from peeky.overlay.thresholds import Level
-from peeky.settings import OverlayStyle
+from peeky.overlay.thresholds import Level, Thresholds
 
 
 def _color(text, **values):
@@ -14,7 +13,7 @@ def _color(text, **values):
         "stutters_per_minute": None,
         "gpu_temp_c": None,
         "cpu_temp_c": None,
-        "style": OverlayStyle(),
+        "thresholds": Thresholds(),
         "gpu_bad_c": 83,
         "cpu_bad_c": 90,
         "previous": {},

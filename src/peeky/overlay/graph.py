@@ -1,10 +1,9 @@
-"""Frametime graph (M3.4, palette M8.4).
+"""Frametime graph (M3.4).
 
 ``graph_geometry`` is pure: it turns the newest frametimes and their stutter flags into
 points, colour classes and marks inside a target rectangle, testable without a window.
-``draw_frame_graph`` paints that geometry with a QPainter and a ``GraphColors`` palette.
-The default palette is the theme "Peeky". ``OverlayWindow.paintEvent`` calls it, there
-is no widget of its own. Tone boundaries stay in ``tone_for``.
+The tile paints that geometry with a QPainter and a ``GraphColors`` palette; there is no
+widget of its own. Tone boundaries stay in ``tone_for``.
 
 Y axis: frametime in ms, 0 at the bottom. The scale is the largest shown frametime, but
 at least ``REFERENCE_HEADROOM`` × the reference line, so the reference line always stays
@@ -14,7 +13,7 @@ fills only the right part.
 
 M8.9 splits the painting: ``draw_graph_background`` (fill and a reference line that
 does not move) goes into the cached static layer, ``draw_graph_series`` paints the
-rest on top. ``draw_frame_graph`` paints both, in the same order.
+rest on top.
 """
 
 from __future__ import annotations
@@ -28,7 +27,6 @@ from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
 from peeky.overlay.frame_state import GRAPH_FRAMES
-from peeky.settings import GraphStyle
 
 # Fine line at 1000 / Hz of the monitor (M9.1). 60 Hz when the rate is unknown.
 REFERENCE_MS = 1000.0 / 60.0
@@ -149,7 +147,7 @@ def graph_geometry(
 
 @dataclass(frozen=True, slots=True)
 class GraphColors:
-    """Pens for the frametime graph. Defaults match the theme "Peeky"."""
+    """Pens for the frametime graph."""
 
     good: QColor
     warn: QColor
@@ -159,7 +157,6 @@ class GraphColors:
     stutter: QColor
 
 
-# Same channels as OverlayStyle good / warn / bad / graph_reference / graph_fill.
 DEFAULT_GRAPH_COLORS = GraphColors(
     good=QColor(120, 200, 160),
     warn=QColor(235, 200, 90),
@@ -169,16 +166,6 @@ DEFAULT_GRAPH_COLORS = GraphColors(
     stutter=QColor(240, 80, 80),
 )
 _STUTTER_MARK_PX = 4.0
-_BAR_WIDTH = 2.0
-_FILL_ALPHA = 90
-
-
-def _tone_color(colors: GraphColors, tone: Tone) -> QColor:
-    if tone is Tone.WARN:
-        return colors.warn
-    if tone is Tone.BAD:
-        return colors.bad
-    return colors.good
 
 
 def tone_runs(tones: Sequence[Tone]) -> list[tuple[Tone, int, int]]:
@@ -195,7 +182,7 @@ def tone_runs(tones: Sequence[Tone]) -> list[tuple[Tone, int, int]]:
 
 
 def _draw_polyline(painter: QPainter, geometry: GraphGeometry, colors: GraphColors) -> None:
-    """The line style: one point, or segments coloured by the newer sample.
+    """One point, or segments coloured by the newer sample.
 
     Segments of one tone go out as one polyline (M8.9).
     """
@@ -213,34 +200,6 @@ def _draw_polyline(painter: QPainter, geometry: GraphGeometry, colors: GraphColo
     for tone, first, last in tone_runs(geometry.tones):
         painter.setPen(pens[tone])
         painter.drawPolyline(QPolygonF(qpoints[first - 1 : last + 1]))
-
-
-def _draw_bars(painter: QPainter, geometry: GraphGeometry, colors: GraphColors) -> None:
-    """A vertical bar per point, about 2 px wide, from the bottom up to the point."""
-    bottom = geometry.rect.y + geometry.rect.h
-    for (x, y), tone in zip(geometry.points, geometry.tones, strict=True):
-        painter.fillRect(
-            QRectF(x - _BAR_WIDTH / 2, y, _BAR_WIDTH, max(bottom - y, 0.0)),
-            _tone_color(colors, tone),
-        )
-
-
-def _draw_fill(painter: QPainter, geometry: GraphGeometry, colors: GraphColors) -> None:
-    """Fill under each segment in that segment's tone at alpha 90.
-
-    One polygon per run of equal tones (M8.9), so there are no seams inside a run.
-    """
-    bottom = geometry.rect.y + geometry.rect.h
-    points = geometry.points
-    painter.setPen(Qt.PenStyle.NoPen)
-    for tone, first, last in tone_runs(geometry.tones):
-        color = QColor(_tone_color(colors, tone))
-        color.setAlpha(_FILL_ALPHA)
-        outline = [QPointF(x, y) for x, y in points[first - 1 : last + 1]]
-        outline.append(QPointF(points[last][0], bottom))
-        outline.append(QPointF(points[first - 1][0], bottom))
-        painter.setBrush(color)
-        painter.drawPolygon(QPolygonF(outline))
 
 
 def draw_graph_background(
@@ -264,45 +223,15 @@ def draw_graph_series(
     geometry: GraphGeometry,
     colors: GraphColors = DEFAULT_GRAPH_COLORS,
     *,
-    style: GraphStyle = GraphStyle.LINE,
     reference_y: float | None = None,
-    show_stutter_marks: bool = True,
 ) -> None:
     """Everything above the background: a moving reference line, series, marks."""
     r = geometry.rect
     painter.save()
     if reference_y is not None:
         _draw_reference(painter, r, colors, reference_y)
-    if style == GraphStyle.BARS:
-        _draw_bars(painter, geometry, colors)
-    elif style == GraphStyle.FILLED:
-        _draw_fill(painter, geometry, colors)
-        _draw_polyline(painter, geometry, colors)
-    else:
-        _draw_polyline(painter, geometry, colors)
-
-    if show_stutter_marks:
-        painter.setPen(QPen(colors.stutter, 2.0))
-        for x in geometry.stutter_xs:
-            painter.drawLine(QLineF(x, r.y, x, r.y + _STUTTER_MARK_PX))
+    _draw_polyline(painter, geometry, colors)
+    painter.setPen(QPen(colors.stutter, 2.0))
+    for x in geometry.stutter_xs:
+        painter.drawLine(QLineF(x, r.y, x, r.y + _STUTTER_MARK_PX))
     painter.restore()
-
-
-def draw_frame_graph(
-    painter: QPainter,
-    geometry: GraphGeometry,
-    colors: GraphColors = DEFAULT_GRAPH_COLORS,
-    *,
-    style: GraphStyle = GraphStyle.LINE,
-    show_reference: bool = True,
-    show_stutter_marks: bool = True,
-) -> None:
-    """Paint background, optional reference, the series and optional stutter marks.
-
-    Defaults are the M3 line: dashed reference and red stutter ticks. ``colors``
-    chooses the pens. The calm / warn / bad split stays in ``tone_for``. Bars are
-    vertical. Filled draws the line plus a tint under each segment.
-    """
-    reference_y = geometry.reference_y if show_reference else None
-    draw_graph_background(painter, geometry.rect, colors, reference_y)
-    draw_graph_series(painter, geometry, colors, style=style, show_stutter_marks=show_stutter_marks)

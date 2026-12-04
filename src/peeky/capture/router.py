@@ -47,7 +47,7 @@ class CaptureStatus:
     generation: int = 0  # +1 on every ring clear (new target, new swap chain, restart)
     # Window handle of the target, once one of its windows was in the foreground (M4.5).
     target_hwnd: int | None = None
-    # PresentMon is missing or gave up after its restart: no frames will come (M7.1).
+    # PresentMon is missing or gave up after its restart: no frames will come.
     presentmon_lost: bool = False
 
 
@@ -78,8 +78,7 @@ class FrameRouter:
                 assert target is not None
                 self._switch_target(target.name)
                 logger.info("Target process: {} (pid {})", target.name, target.pid)
-            # Remember the target's window whenever it is in front; this also works for a
-            # pinned target, which ignores the foreground for choosing.
+            # Remember the target's window whenever it is in front.
             target = self._selector.target
             if process is not None and process.hwnd and target and target.pid == process.pid:
                 self._target_hwnd = process.hwnd
@@ -87,13 +86,7 @@ class FrameRouter:
     def on_row(self, row: PresentRow) -> None:
         offered: FrameSample | None = None
         with self._lock:
-            accepted, changed = self._selector.accept_row(
-                row.application, row.process_id, row.frame.timestamp_s
-            )
-            if changed:
-                self._switch_target(row.application)
-                logger.info("Pinned target process: {} (pid {})", row.application, row.process_id)
-            if not accepted:
+            if not self._selector.accept_row(row.application, row.process_id):
                 return
             if self._target_name is None:
                 self._target_name = row.application  # foreground name was unreadable
@@ -119,12 +112,6 @@ class FrameRouter:
             self._sink_errors += 1
             if self._sink_errors <= _MAX_LOGGED_SINK_ERRORS:
                 logger.exception("Frame sink failed (#{})", self._sink_errors)
-
-    def set_selector(self, selector: TargetSelector) -> None:
-        """Use a new target selector (pinned name changed, M4); clears target and ring."""
-        with self._lock:
-            self._selector = selector
-            self._switch_target(None)
 
     def status(self) -> CaptureStatus:
         with self._lock:

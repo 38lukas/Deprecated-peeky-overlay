@@ -18,39 +18,6 @@ def even(n: int, frametime: float = 10.0, start: float = 0.0) -> list[FrameSampl
     return [FrameSample(start + i * frametime / 1000, frametime) for i in range(n)]
 
 
-def test_minute_fps_reads_the_ring_once() -> None:
-    samples = even(150, frametime=20.0)  # 50 FPS over 3 s, all inside one minute
-
-    class Reader:
-        def __init__(self) -> None:
-            self.calls = 0
-
-        def latest(self, n: int | None = None) -> list[FrameSample]:
-            self.calls += 1
-            return samples
-
-    reader = Reader()
-    update = FrameState().update(LIVE, reader, now=100.0)
-    assert reader.calls == 1
-    assert update.minute_fps == pytest.approx(50.0)
-
-
-def test_minute_fps_on_a_normal_tick_keeps_the_slower_minute() -> None:
-    # 39 s at 50 FPS, then a fast stretch whose 1%-low is 40. The whole run is under
-    # 60 s, so the minute average is the whole ring. The last 2000 frames are only the
-    # fast stretch; half of that average is above 40, half of the minute is below 40.
-    slow = even(1950, frametime=20.0)
-    fast = even(1980, frametime=10.0, start=39.0)
-    dips = [FrameSample(58.8 + i * 0.025, 25.0) for i in range(20)]
-    ring = ring_of(slow + fast + dips)
-    state = FrameState()
-    state.update(LIVE, ring, now=100.0)  # tick 0 reads the ring for the 0,1%-low
-    update = state.update(LIVE, ring, now=100.0)  # tick 1 used to read only 2000
-    assert update.minute_fps == pytest.approx(3950 * 1000 / (1950 * 20 + 1980 * 10 + 20 * 25))
-    assert update.stats.one_percent_low == pytest.approx(40.0)
-    assert update.stats.one_percent_low * 2 > update.minute_fps
-
-
 def test_values_from_frames() -> None:
     samples = even(200)
     samples[150] = FrameSample(1.5, 60.0)  # one stutter
@@ -157,26 +124,13 @@ def test_no_frame_source_data() -> None:
     assert update.graph_frametimes == ()
 
 
-def test_graph_frames_configurable_and_rebuilt_on_change() -> None:
-    ring = ring_of(even(1500))
-    state = FrameState(graph_frames=600)
-    assert len(state.update(LIVE, ring, now=100.0).graph_frametimes) == 600
-    state.configure(graph_frames=60, refresh_hz=20)
-    update = state.update(LIVE, ring, now=100.0)  # same frames, but new length
-    assert update.new_frames
-    assert len(update.graph_frametimes) == len(update.graph_stutters) == 60
-
-
-@pytest.mark.parametrize(("hz", "ticks"), [(20, 10), (5, 2), (60, 30), (1, 1)])
-def test_lows_interval_follows_refresh_rate(hz: int, ticks: int) -> None:
-    assert frame_state_module.lows_every_ticks(hz) == ticks
-
-
-def test_point_one_low_recomputed_per_refresh_rate() -> None:
+def test_point_one_low_recomputed_every_ten_ticks() -> None:
     ring = ring_of(even(1000))
-    state = FrameState(refresh_hz=4)  # every 2 ticks
+    state = FrameState()
     assert state.update(LIVE, ring, now=100.0).stats.point_one_percent_low == pytest.approx(100)
     ring.extend(even(5, frametime=50.0, start=10.0))  # slow, but outside the last second
     ring.extend(even(200, start=10.25))
-    assert state.update(LIVE, ring, now=100.0).stats.point_one_percent_low == pytest.approx(100)
+    for _ in range(9):
+        low = state.update(LIVE, ring, now=100.0).stats.point_one_percent_low
+        assert low == pytest.approx(100)
     assert state.update(LIVE, ring, now=100.0).stats.point_one_percent_low == pytest.approx(20)

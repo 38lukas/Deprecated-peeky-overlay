@@ -14,13 +14,13 @@ from dataclasses import replace
 from peeky.overlay.text import MISSING, OverlayRow, OverlayText
 from peeky.overlay.thresholds import (
     Level,
+    Thresholds,
     cpu_temperature_level,
     fps_level,
     gpu_temperature_level,
     low_level,
     stutter_level,
 )
-from peeky.settings import OverlayStyle
 
 
 def apply_levels(
@@ -31,18 +31,15 @@ def apply_levels(
     stutters_per_minute: float | None,
     gpu_temp_c: float | None,
     cpu_temp_c: float | None,
-    style: OverlayStyle,
+    thresholds: Thresholds,
     gpu_bad_c: float,
     cpu_bad_c: float,
     previous: Mapping[str, Level],
-    refresh_hz: float = 60,
 ) -> tuple[OverlayText, dict[str, Level]]:
     """Colour fps, 1%-low, stutter, GPU temperature and CPU temperature.
 
-    ``refresh_hz`` is the monitor rate for the FPS threshold. It defaults to 60
-    and this function does not read the monitor. 0,1%-low, limit, latency, VRAM,
-    RAM and the GPU name stay uncoloured. ``previous`` is the last dict this
-    function returned.
+    0,1%-low, limit, latency, VRAM, RAM and the GPU name stay uncoloured.
+    ``previous`` is the last dict this function returned.
     """
     kept: dict[str, Level] = {}
 
@@ -55,13 +52,13 @@ def apply_levels(
     def raw(key: str) -> Level | None:
         prior = previous.get(key)
         if key == "low_1":
-            return low_level(low, fps, style, prior)
+            return low_level(low, fps, thresholds, prior)
         if key == "stutter":
-            return stutter_level(stutters_per_minute, style, prior)
+            return stutter_level(stutters_per_minute, thresholds, prior)
         if key in {"gpu", "gpu_temp"}:
-            return gpu_temperature_level(gpu_temp_c, style, gpu_bad_c, prior)
+            return gpu_temperature_level(gpu_temp_c, thresholds, gpu_bad_c, prior)
         if key == "cpu":
-            return cpu_temperature_level(cpu_temp_c, style, cpu_bad_c, prior)
+            return cpu_temperature_level(cpu_temp_c, thresholds, cpu_bad_c, prior)
         return None
 
     def color_row(row: OverlayRow) -> OverlayRow:
@@ -78,9 +75,7 @@ def apply_levels(
     if text.fps == MISSING:
         fps_stored = None
     else:
-        fps_stored = store(
-            "fps", fps_level(fps, style, previous.get("fps"), refresh_hz=refresh_hz), text.fps
-        )
+        fps_stored = store("fps", fps_level(fps, thresholds, previous.get("fps")), text.fps)
     colored = replace(
         text,
         fps_level=fps_stored,

@@ -1,11 +1,10 @@
 import pytest
 
-from peeky.metrics import BoundShares, BoundState, SensorSnapshot, Summary
+from peeky.metrics import BoundState, SensorSnapshot
 from peeky.overlay.text import (
     MISSING,
     FrameStats,
     OverlayRow,
-    countdown_text,
     fmt_bound,
     fmt_fps,
     fmt_gb,
@@ -18,10 +17,7 @@ from peeky.overlay.text import (
     frame_rows,
     is_stale,
     overlay_text,
-    recording_status,
-    summary_text,
 )
-from peeky.settings import LabelStyle
 
 
 @pytest.mark.parametrize("fmt", [fmt_percent, fmt_temp, fmt_mhz, fmt_gb])
@@ -193,92 +189,3 @@ def test_limit_shown_only_with_state() -> None:
 
 def test_gpu_temp_missing_is_dash() -> None:
     assert overlay_text(SensorSnapshot()).gpu_temp.value == MISSING
-
-
-def _summary(**changes: object) -> Summary:
-    values: dict[str, object] = {
-        "duration_s": 60.0,
-        "avg_fps": 100.0,
-        "one_percent_low": 90.0,
-        "point_one_percent_low": None,
-        "stutters_per_minute": 0.0,
-        "bounds": None,
-        "max_gpu_temp_c": 70.0,
-        "max_cpu_temp_c": None,
-    }
-    values.update(changes)
-    return Summary(**values)  # type: ignore[arg-type]
-
-
-def test_countdown_text_shows_the_digit() -> None:
-    text = countdown_text(3)
-    assert text.process == "Benchmark"
-    assert text.fps == "3"
-    assert text.fps_unit == ""
-    assert text.rows == ()
-    assert text.frame_rows == (OverlayRow("Start", "in 3 s", "benchmark"),)
-
-
-def test_summary_text_shows_the_session_numbers() -> None:
-    text = summary_text(_summary())
-    assert text.process == "Benchmark"
-    assert text.fps == "100"
-    assert text.fps_unit == "FPS"
-    assert text.gpu_name == MISSING
-    assert text.rows == ()
-    by_key = {row.key: row.value for row in text.frame_rows}
-    assert by_key["low_1"] == "90"
-    assert by_key["duration"] == "01:00"
-    assert by_key["stutter"] == "0/min"
-    assert by_key["gpu_max"] == "70 °C"
-
-
-def test_summary_text_formats_stutters_bounds_and_a_missing_duration() -> None:
-    rate = summary_text(_summary(stutters_per_minute=1.5))
-    assert {row.key: row.value for row in rate.frame_rows}["stutter"] == "1,5/min"
-    missing = summary_text(_summary(stutters_per_minute=None, duration_s=None))
-    values = {row.key: row.value for row in missing.frame_rows}
-    assert values["stutter"] == MISSING
-    assert values["duration"] == MISSING
-    bounded = summary_text(_summary(bounds=BoundShares(gpu=0.8, cpu=0.2, balanced=0.0)))
-    limit = {row.key: row.value for row in bounded.frame_rows}["bounds"]
-    assert limit == "GPU 80 %  CPU 20 %"
-
-
-def test_short_labels_empty_labels_and_units_off() -> None:
-    snapshot = SensorSnapshot(
-        gpu_temp_c=64,
-        vram_used_gb=2.18,
-        vram_total_gb=4.0,
-        cpu_load_percent=20,
-    )
-    short = overlay_text(
-        snapshot,
-        fps=100,
-        frames=FrameStats(one_percent_low=98, stutters_per_minute=3, pc_latency_ms=25),
-        label_style=LabelStyle.SHORT,
-    )
-    assert short.frame_rows[0].label == "1%"
-    assert short.fps_level is None and short.frame_rows[0].level is None
-    blank = overlay_text(snapshot, label_style=LabelStyle.NONE)
-    assert blank.rows[0].label == ""
-    assert blank.gpu_temp.label == ""
-    bare = overlay_text(
-        snapshot,
-        fps=60,
-        frames=FrameStats(stutters_per_minute=3, pc_latency_ms=25),
-        show_units=False,
-    )
-    assert bare.gpu_temp.value == "64"
-    assert bare.rows[2].value == "2,2 / 4,0"
-    by_key = {row.key: row.value for row in bare.frame_rows}
-    assert by_key["stutter"] == "3"
-    assert by_key["pc_latency"] == "25"
-    assert bare.rows[0].value == "20  —"
-    assert overlay_text(SensorSnapshot(), show_units=False).fps == MISSING
-    assert overlay_text(SensorSnapshot(), show_units=False).gpu_temp.value == MISSING
-
-
-def test_recording_status_rounds_the_remaining_seconds_up() -> None:
-    assert recording_status(60) == "Benchmark · noch 60 s"
-    assert recording_status(0.2) == "Benchmark · noch 1 s"

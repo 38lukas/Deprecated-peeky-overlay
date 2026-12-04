@@ -10,7 +10,6 @@ from peeky.settings import (
     Corner,
     FreePosition,
     Layout,
-    MetricToggles,
     Settings,
     SettingsStore,
     default_settings_path,
@@ -32,19 +31,10 @@ def custom() -> Settings:
         overlay_visible=False,
         click_through=False,
         corner=Corner.BOTTOM_RIGHT,
-        offset_px=8,
         free_position=FreePosition(x=0.3, y=0.7),
         opacity=0.5,
         scale_percent=150,
-        layout=Layout.BENCHMARK,
-        metrics=MetricToggles(graph=False, vram=False),
-        graph_frames=500,
-        sensor_interval_ms=500,
-        refresh_hz=30,
-        pinned_process="Spiel.exe",
-        meme_mode=True,
-        hints_enabled=False,
-        first_run_done=True,
+        layout=Layout.COMPACT,
     )
 
 
@@ -72,10 +62,9 @@ def test_save_and_load_round_trip(tmp_path: Path) -> None:
 
 def test_saved_file_is_indented_utf8(tmp_path: Path) -> None:
     path = tmp_path / "settings.json"
-    save_settings(Settings(pinned_process="Spiel_ä.exe"), path)
+    save_settings(Settings(), path)
     text = path.read_text(encoding="utf-8")
     assert '\n  "opacity": 0.85' in text
-    assert "Spiel_ä.exe" in text
     assert json.loads(text)["layout"] == "standard"
 
 
@@ -88,10 +77,10 @@ def test_unknown_fields_are_ignored(tmp_path: Path, errors: list[str]) -> None:
 
 def test_invalid_value_falls_back_and_is_logged(tmp_path: Path, errors: list[str]) -> None:
     path = tmp_path / "settings.json"
-    path.write_text(json.dumps({"opacity": 5, "offset_px": 40}), encoding="utf-8")
+    path.write_text(json.dumps({"opacity": 5, "scale_percent": 140}), encoding="utf-8")
     loaded = load_settings(path)
     assert loaded.opacity == 0.85
-    assert loaded.offset_px == 40
+    assert loaded.scale_percent == 140
     assert any("opacity" in m for m in errors)
 
 
@@ -162,6 +151,6 @@ def test_store_keeps_change_when_save_fails(
         raise OSError("disk full")
 
     monkeypatch.setattr("peeky.settings.store.os.replace", broken_replace)
-    assert store.update(meme_mode=True).meme_mode is True
-    assert store.settings.meme_mode is True
+    assert store.update(scale_percent=150).scale_percent == 150
+    assert store.settings.scale_percent == 150
     assert any("Cannot save" in m for m in errors)

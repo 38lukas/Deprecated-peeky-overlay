@@ -56,6 +56,7 @@ CREATE INDEX IF NOT EXISTS ix_sensor_samples_session ON sensor_samples(session_i
 
 class SessionKind(StrEnum):
     RECORDING = "recording"
+    # No longer created. Kept so sessions stored by older versions still load.
     BENCHMARK = "benchmark"
 
 

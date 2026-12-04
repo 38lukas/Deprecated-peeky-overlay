@@ -1,7 +1,6 @@
-"""Turn stored session rows into the metric types (M5.4, M5.5).
+"""Turn stored session rows into the metric types (M5.5).
 
-The benchmark summary and the sessions dialog both use these conversions, so a
-stored frame or sensor row becomes the same sample in both places. No Qt.
+The sessions dialog uses these conversions for its summary. No Qt.
 """
 
 from __future__ import annotations

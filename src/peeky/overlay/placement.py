@@ -26,10 +26,9 @@ def _room(rect: PixelRect, tile_size: tuple[int, int]) -> tuple[int, int]:
 
 
 def fit_tile_size(screen_rect: PixelRect, tile_size: tuple[int, int]) -> tuple[int, int]:
-    """``tile_size`` capped to ``screen_rect``, so a wide bar never runs off the monitor.
+    """``tile_size`` capped to ``screen_rect``, so a large tile never runs off the monitor.
 
-    The tile is then painted at the capped width; "Leiste" cuts its text with "…"
-    (``TileStyle.width_for(content, max_width=screen_rect.w)`` gives the same width).
+    ``TileStyle.width_for(max_width=screen_rect.w)`` gives the same width.
     """
     return min(tile_size[0], max(screen_rect.w, 1)), min(tile_size[1], max(screen_rect.h, 1))
 

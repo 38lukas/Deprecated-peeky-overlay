@@ -1,6 +1,5 @@
 """Sessions dialog (M5.5) against a temporary database. Offscreen Qt, no pixels."""
 
-import csv
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,7 +15,7 @@ from peeky.dialogs import SessionsDialog, SessionsDialogHost
 from peeky.dialogs.sessions import TITLE
 from peeky.metrics import summarize
 from peeky.overlay.text import fmt_fps
-from peeky.recording import CSV_HEADER, FrameRow, SensorRow, SessionDatabase, SessionKind
+from peeky.recording import FrameRow, SensorRow, SessionDatabase, SessionKind
 from peeky.recording.samples import duration_s, frame_sample, sensor_snapshot
 
 EARLY = datetime(2026, 11, 27, 8, 0, tzinfo=UTC)
@@ -96,9 +95,7 @@ def test_save_note_keeps_the_selection(app: QApplication, tmp_path: Path) -> Non
         dialog.table.selectRow(0)
         assert dialog.note_edit.isEnabled()
         assert dialog.note_button.isEnabled()
-        assert dialog.csv_button.isEnabled()
         assert dialog.note_edit.text() == "erste"
-        assert dialog.single_findings.text() == "Keine Auffälligkeiten."
         dialog.note_edit.setText("danach")
         dialog.note_button.click()
         stored = database.get_session(new_id)
@@ -142,23 +139,6 @@ def test_confirm_delete_false_deletes_nothing(app: QApplication, tmp_path: Path)
         dialog.close()
 
 
-def test_export_session_writes_header_and_one_row_per_sample(
-    app: QApplication, tmp_path: Path
-) -> None:
-    with SessionDatabase(tmp_path / "sessions.db") as database:
-        new_id, _old_id = _seed(database)
-        dialog = SessionsDialog(database)
-        path = tmp_path / "out.csv"
-        written = dialog.export_session(new_id, path)
-        with path.open(encoding="utf-8-sig", newline="") as handle:
-            rows = list(csv.reader(handle))
-        assert tuple(rows[0]) == CSV_HEADER
-        expected = len(database.frames(new_id)) + len(database.sensors(new_id))
-        assert len(rows) - 1 == expected
-        assert written == expected
-        dialog.close()
-
-
 def test_two_sessions_show_two_graphs_and_disable_the_note(
     app: QApplication, tmp_path: Path
 ) -> None:
@@ -175,11 +155,8 @@ def test_two_sessions_show_two_graphs_and_disable_the_note(
             f"new.exe · {LATE.astimezone().strftime('%d.%m.%Y %H:%M')}"
         )
         assert dialog.compare_graphs[1].series_title.startswith("old.exe · ")
-        assert dialog.compare_findings[0].text().splitlines()[0] == "new.exe"
-        assert dialog.compare_findings[1].text().splitlines()[0] == "old.exe"
         assert not dialog.note_button.isEnabled()
         assert not dialog.note_edit.isEnabled()
-        assert not dialog.csv_button.isEnabled()
         assert dialog.delete_button.isEnabled()
         dialog.compare_graphs[0].grab()
         dialog.close()

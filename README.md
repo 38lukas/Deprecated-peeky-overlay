@@ -1,6 +1,6 @@
 # Peeky
 
-Peeky ist ein FPS- und Hardware-Overlay für Windows-Spiele. PresentMon liest die
+Peeky ist ein schlankes FPS- und Hardware-Overlay für Windows-Spiele. PresentMon liest die
 Bildereignisse. Peeky injiziert nichts ins Spiel.
 
 ## Voraussetzungen
@@ -26,65 +26,30 @@ Die Exe fordert beim Start Administratorrechte an.
 
 Onefile-Exes werden manchmal vom Virenscanner gemeldet.
 
-## Tastenkürzel
+## Bedienung
 
-Alle mit Strg+Umschalt:
+Alle Tastenkürzel mit Strg+Umschalt:
 
 | Taste | Wirkung |
 | --- | --- |
 | F9 | Overlay ein/aus |
-| F10 | Klicks durchlassen ein/aus |
+| F10 | Klicks durchlassen ein/aus (aus: Kachel mit der Maus verschieben) |
 | F8 | Einstellungen |
 | F11 | Aufnahme starten/stoppen |
-| F7 | Benchmark starten |
-| F6 | Nächstes Lieblings-Theme |
 
-## Aussehen
+Das Tray-Menü bietet „Overlay anzeigen“, „Klicks durchlassen“, „Einstellungen…“,
+„Sessions…“ und „Beenden“.
 
-Im Einstellungsdialog stellt der Reiter „Aussehen“ Farben, Schrift, Hintergrund,
-Farbschwellen, Anordnung und Graph ein. Jede Änderung ist sofort im Overlay zu sehen,
-„Abbrechen“ dreht sie zurück. Eingebaute Themes: Peeky, Minimal, Hell, Hoher Kontrast,
-Farbenblind, Terminal, Neon. Eigene Themes lassen sich speichern, als Datei exportieren
-und importieren. Strg+Umschalt+F6 schaltet im Spiel durch die Lieblings-Themes. Ein
-Spielprofil kann ein eigenes Theme haben.
+Einstellbar sind nur Layout (Standard oder Kompakt), Ecke, Deckkraft und Skalierung.
+Farben, Schrift und Schwellen sind fest.
 
-## Hinweise
+Das Overlay zeigt im Layout „Standard“ Prozess, FPS, Frametime-Graph, 1%-Low, 0,1%-Low,
+Stotterer, Limit, PC-Latenz und die Hardwarewerte; „Kompakt“ zeigt Prozess, FPS, 1%-Low
+und GPU-Temperatur. Die Referenzlinie im Graph nutzt die Hz des Monitors, auf dem das
+Spiel läuft (unbekannt: 60 Hz).
 
-Eine kleine Blase unter der Kachel, 4 s lang, je Art höchstens alle 30 s. Jede Art lässt
-sich im Reiter „Allgemein“ einzeln abschalten:
-
-- 1%-Low bricht ein
-- GPU oder CPU zu heiß, GPU drosselt den Takt
-- PresentMon läuft nicht mehr – keine FPS
-- Exklusives Vollbild vermutet (dort ist das Overlay unsichtbar)
-- VSync ist an – FPS sind auf die Hz begrenzt
-- Spielzeit-Erinnerung (Vorgabe aus)
-
-Sind mehrere zugleich wahr, kommt zuerst 1%-Low, dann Temperatur, Throttling,
-PresentMon, Vollbild, VSync und zuletzt die Spielzeit. Der Meme-Modus tauscht die Sätze
-gegen lockere Sprüche.
-
-## Anzeige-Check
-
-Tray → „Anzeige-Check…“ zeigt für das aktuelle Spiel: Prozess, Monitor und
-Bildwiederholrate, Fenstermodus (Fenster, randlos oder vermutlich exklusives Vollbild
-mit Present-Modus), VSync (an, aus oder unbekannt, mit Grund und Grenze) und die FPS.
-Die Werte laufen jede Sekunde nach.
-
-- **Randlos machen** entfernt Titelleiste und Rahmen eines Spiels im Fenstermodus und
-  legt das Fenster über den ganzen Monitor. **Zurücksetzen** stellt Stil und Größe
-  wieder her. Beim Beenden setzt Peeky jedes Fenster zurück, das es randlos gemacht hat.
-- **Randlos automatisch für dieses Spiel** speichert das im Spielprofil; das Fenster
-  wird dann bei jedem Wechsel auf das Spiel randlos.
-- **Alles Fixbare fixen** macht das Fenster randlos, wenn das geht. VSync und
-  exklusives Vollbild lassen sich von außen nicht ändern; dafür steht dort, was im Spiel
-  oder im Treiber umzustellen ist.
-
-Peeky ändert dabei nur den Fensterstil, und nur auf Knopfdruck oder mit dem
-Profilschalter. Es schickt keine Eingaben ans Spiel und injiziert nichts.
-
-Der Frametime-Graph und die Farbschwelle „relativ zur Bildwiederholrate“ nutzen die Hz
-des Monitors, auf dem das Spiel läuft. Ist sie unbekannt, gelten 60 Hz.
+„Sessions…“ listet die Aufnahmen mit Frametime-Graph; zwei markierte lassen sich
+vergleichen.
 
 ## Speicherorte
 
@@ -93,7 +58,9 @@ Unter `%APPDATA%\Peeky\`:
 - `settings.json`
 - `logs\peeky.log`
 - `sessions.db`
-- `themes\` (eigene Themes)
+
+Wer früher „Mit Windows starten“ eingeschaltet hatte: Die Aufgabe `Peeky` in der
+Aufgabenplanung bleibt bestehen. Löschen mit `schtasks /Delete /TN Peeky /F`.
 
 ## Definitionen
 
@@ -123,15 +90,14 @@ src/peeky/
   app/          Start, Log, Pfade, Ablauf
   metrics/      FPS, Lows, Stotterer, Limit, Zusammenfassung
   sensors/      Auslastung, RAM, LibreHardwareMonitor
-  overlay/      Kachel, Text, Graph, Layouts
+  overlay/      Kachel, Text, Graph, Layouts, Farbampel
   capture/      PresentMon, CSV, Zielprozess
   settings/     Einstellungen
   hotkeys/      Tastenkürzel
   tray/         Symbol und Menü
-  dialogs/      Einstellungen, Aussehen, Sessions, Anzeige-Check
-  recording/    Aufnahmen, Benchmark, SQLite, CSV
-  notify/       Hinweise
-  display/      Monitor des Spiels, Bildwiederholrate, randloses Fenster
+  dialogs/      Einstellungen, Sessions
+  recording/    Aufnahmen, SQLite
+  display/      Monitor des Spiels, Bildwiederholrate
 vendor/         PresentMon.exe und die Sensor-DLLs
 scripts/        Vendor holen, LHM-Ladetest
 tests/          pytest, gleiche Ordner wie src/peeky/
@@ -140,10 +106,6 @@ tests/          pytest, gleiche Ordner wie src/peeky/
 ## Grenzen
 
 Im exklusiven Vollbild ist das Overlay unsichtbar. Dafür ein randloses Fenster nutzen.
-Peeky erkennt das nur ungefähr am Present-Modus („Hardware: Legacy Flip“ oder „Legacy
-Copy“), meldet es als Hinweis und schreibt es ins Log.
-VSync erkennt Peeky am Sync-Intervall oder an FPS, die dauerhaft auf den Hz liegen. Ein
-FPS-Limit genau auf die Hz sieht genauso aus.
 Ohne Present-Zeilen gibt es keine FPS.
 Eine liegen gebliebene PresentMon-Sitzung „Peeky“ wird beim Start beendet.
 

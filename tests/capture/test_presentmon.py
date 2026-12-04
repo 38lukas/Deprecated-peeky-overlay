@@ -98,7 +98,7 @@ def test_unexpected_exit_restarts_once_then_gives_up(tmp_path: Path, logs: list[
     pm.start()
     assert pm.gave_up is False
     wait_until(lambda: any("giving up" in m for m in logs))
-    assert pm.gave_up is True  # M7.1: hint "PresentMon läuft nicht mehr"
+    assert pm.gave_up is True
     pm.stop()
     assert counter.read_text().count("start") == 2
     assert any("access denied" in m for m in logs)  # stderr goes to the log

@@ -1,21 +1,17 @@
 """Cached static layer of the tile and paint timing (M8.9). Qt is allowed here.
 
-``RenderCache`` paints the static part of the tile (background, border, per-row
-pills, captions that never change colour, graph background and a fixed reference
-line) once into a ``QPixmap`` at the device's ``devicePixelRatio``. Each tick only
+``RenderCache`` paints the static part of the tile (background, row captions,
+graph background and a fixed reference line) once into a ``QPixmap`` at the device's ``devicePixelRatio``. Each tick only
 blits that pixmap and paints the values and the graph series on top.
 
-The key is the ``TileStyle`` object (style, layout measures, scale), the tile size,
+The key is the ``TileStyle`` object (layout measures, scale), the tile size,
 the devicePixelRatio and the list of static draw operations ``TileStyle.static_ops``
 returns. That list *is* what the pixmap shows, so every change of a caption, a
-column, a pill or the reference line gives a new key. Anything that depends on a
-live value (row tints for "Zeilenhintergrund", tinted captions, units placed after
-a number, bar chunks) stays out of the static part. ``TileStyle.paint`` uses the
+column or the reference line gives a new key. Anything that depends on a live
+value (the unit placed after the FPS number) stays out of the static part. ``TileStyle.paint`` uses the
 same split, static first, so cached and uncached painting give the same pixels.
 
-``LruCache`` is a small least-recently-used map. ``fonts.py`` keeps the outline
-paths of the text effect "Kontur" in one with 256 entries, and the stroked
-outlines as small images in a second one of the same size.
+``LruCache`` is a small least-recently-used map.
 
 ``PaintTimer`` measures ``paintEvent`` with an injectable clock and logs mean and
 maximum every 10 s at debug level.
@@ -37,7 +33,6 @@ if TYPE_CHECKING:
     from peeky.overlay.layouts import TileContent
     from peeky.overlay.tile import TileStyle
 
-OUTLINE_CACHE_SIZE = 256
 PIXMAP_CACHE_SIZE = 2  # reference line fixed and moving
 PERF_LOG_INTERVAL_S = 10.0
 

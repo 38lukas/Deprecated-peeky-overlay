@@ -10,51 +10,27 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from peeky.display import PixelRect
 from peeky.metrics import BoundState, SensorSnapshot
-from peeky.overlay import OverlayWindow, outline
+from peeky.overlay import OverlayWindow
 from peeky.overlay.coloring import apply_levels
-from peeky.overlay.fonts import draw_text, outline_paths
 from peeky.overlay.layouts import TileContent, layout_plan, tile_content, tile_metrics
-from peeky.overlay.outline import GLYPH_CACHE_SIZE, glyph_images, glyph_layouts, text_images
-from peeky.overlay.render_cache import (
-    OUTLINE_CACHE_SIZE,
-    LruCache,
-    PaintTimer,
-    RenderCache,
-)
-from peeky.overlay.style import resolve_style
+from peeky.overlay.render_cache import LruCache, PaintTimer, RenderCache
 from peeky.overlay.text import FrameStats, overlay_text
+from peeky.overlay.thresholds import Thresholds
 from peeky.overlay.tile import TileStyle
-from peeky.settings import (
-    BackgroundShape,
-    ColorTarget,
-    GraphStyle,
-    Layout,
-    MetricToggles,
-    OverlayStyle,
-    TextEffect,
-)
-from peeky.settings.themes import builtin_themes
+from peeky.settings import Layout
 
-THEMES = builtin_themes()
-# The offscreen platform has only box glyphs and no raw fonts, so the glyph outline
-# cache falls back to stroking the whole path. ``test_real_fonts`` runs the pixel
+# The offscreen platform has only box glyphs. ``test_real_fonts`` runs the pixel
 # tests again in a child process with the Windows fonts and this flag set.
 REAL_FONTS = os.environ.get("PEEKY_TEST_REAL_FONTS") == "1"
 WINDOWS_FONTS = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
 # 40 ms lifts the scale, so the reference line moves; the calm graph keeps it fixed.
 MOVING = ([16.7] * 50 + [40.0], [False] * 50 + [True], 240)
 CALM = ([16.7] * 60, [False] * 60, 240)
-WORST = OverlayStyle(
-    text_effect=TextEffect.OUTLINE,
-    outline_px=2,
-    background_shape=BackgroundShape.PER_ROW,
-    graph_style=GraphStyle.FILLED,
-)
 
 _Graph = tuple[Sequence[float], Sequence[bool], int]
 
@@ -64,7 +40,7 @@ def app() -> QApplication:
     return QApplication.instance() or QApplication([])
 
 
-def _content(style: OverlayStyle, layout: Layout, fps: float = 144.0) -> TileContent:
+def _content(layout: Layout, fps: float = 144.0) -> TileContent:
     """Every row present, with colour levels like the live overlay."""
     snapshot = SensorSnapshot(
         gpu_name="RTX 4070",
@@ -85,14 +61,7 @@ def _content(style: OverlayStyle, layout: Layout, fps: float = 144.0) -> TileCon
         bound=BoundState.GPU,
         pc_latency_ms=21.0,
     )
-    text = overlay_text(
-        snapshot,
-        process="game.exe",
-        fps=fps,
-        frames=frames,
-        label_style=style.label_style,
-        show_units=style.show_units,
-    )
+    text = overlay_text(snapshot, process="game.exe", fps=fps, frames=frames)
     text, _levels = apply_levels(
         text,
         fps=fps,
@@ -100,16 +69,16 @@ def _content(style: OverlayStyle, layout: Layout, fps: float = 144.0) -> TileCon
         stutters_per_minute=4.0,
         gpu_temp_c=81.0,
         cpu_temp_c=88.0,
-        style=style,
+        thresholds=Thresholds(),
         gpu_bad_c=83.0,
         cpu_bad_c=90.0,
         previous={},
     )
-    return tile_content(text, layout_plan(layout, MetricToggles(), style.metric_order))
+    return tile_content(text, layout_plan(layout))
 
 
-def _tile(style: OverlayStyle, scale: int = 100) -> TileStyle:
-    return TileStyle(tile_metrics(scale), resolve_style(style, scale))
+def _tile(scale: int = 100) -> TileStyle:
+    return TileStyle(tile_metrics(scale))
 
 
 def _render(
@@ -120,7 +89,7 @@ def _render(
     cache: RenderCache | None = None,
     size: tuple[int, int] | None = None,
 ) -> QImage:
-    width, height = size or (tile.width_for(content), tile.height(content))
+    width, height = size or (tile.width_for(), tile.height(content))
     image = QImage(
         math.ceil(width * dpr),
         math.ceil(height * dpr),
@@ -140,98 +109,73 @@ def _render(
     return image
 
 
-def _assert_cached_equals_uncached(
-    style: OverlayStyle, layout: Layout, scale: int, dpr: float, graph: _Graph
-) -> None:
-    tile = _tile(style, scale)
+def _assert_cached_equals_uncached(layout: Layout, scale: int, dpr: float, graph: _Graph) -> None:
+    tile = _tile(scale)
     cache = RenderCache()
-    first = _content(style, layout, fps=144.0)
+    first = _content(layout, fps=144.0)
     assert _render(tile, first, graph, dpr, cache) == _render(tile, first, graph, dpr)
     # A new value reuses the pixmap and still gives the uncached pixels.
-    second = _content(style, layout, fps=52.0)
-    size = (tile.width_for(first), tile.height(first))
-    if (tile.width_for(second), tile.height(second)) == size:
+    second = _content(layout, fps=52.0)
+    size = (tile.width_for(), tile.height(first))
+    if (tile.width_for(), tile.height(second)) == size:
         cached = _render(tile, second, graph, dpr, cache)
         assert cached == _render(tile, second, graph, dpr)
 
 
-@pytest.mark.parametrize(("theme_name", "style"), THEMES)
 @pytest.mark.parametrize("layout", list(Layout))
 @pytest.mark.parametrize("scale", [100, 200])
-@pytest.mark.parametrize("dpr", [1.0, 2.0])
-@pytest.mark.parametrize("graph", [MOVING, CALM], ids=["moving", "calm"])
-def test_cached_paint_is_pixel_identical_for_every_theme(
-    app: QApplication,
-    theme_name: str,
-    style: OverlayStyle,
-    layout: Layout,
-    scale: int,
-    dpr: float,
-    graph: _Graph,
-) -> None:
-    assert theme_name
-    _assert_cached_equals_uncached(style, layout, scale, dpr, graph)
-
-
-@pytest.mark.parametrize("target", list(ColorTarget))
-@pytest.mark.parametrize("layout", list(Layout))
 @pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])
-def test_cached_paint_is_pixel_identical_in_the_worst_case(
-    app: QApplication, target: ColorTarget, layout: Layout, dpr: float
+@pytest.mark.parametrize("graph", [MOVING, CALM], ids=["moving", "calm"])
+def test_cached_paint_is_pixel_identical(
+    app: QApplication, layout: Layout, scale: int, dpr: float, graph: _Graph
 ) -> None:
-    style = WORST.model_copy(update={"color_target": target})
-    _assert_cached_equals_uncached(style, layout, 200, dpr, MOVING)
+    _assert_cached_equals_uncached(layout, scale, dpr, graph)
 
 
 def test_new_value_keeps_the_pixmap(app: QApplication) -> None:
-    style = OverlayStyle()
-    tile = _tile(style)
+    tile = _tile()
     cache = RenderCache()
-    first = _content(style, Layout.STANDARD, fps=144.0)
-    size = (tile.width_for(first), tile.height(first))
+    first = _content(Layout.STANDARD, fps=144.0)
+    size = (tile.width_for(), tile.height(first))
     _render(tile, first, CALM, cache=cache, size=size)
-    _render(tile, _content(style, Layout.STANDARD, fps=25.0), CALM, cache=cache, size=size)
+    _render(tile, _content(Layout.STANDARD, fps=25.0), CALM, cache=cache, size=size)
     _render(tile, first, ([16.0] * 30, [False] * 30, 240), cache=cache, size=size)
     assert cache.builds == 1
     assert len(cache) == 1
 
 
-def test_new_style_drops_the_pixmap(app: QApplication) -> None:
-    style = OverlayStyle()
+def test_new_tile_drops_the_pixmap(app: QApplication) -> None:
     cache = RenderCache()
-    content = _content(style, Layout.STANDARD)
-    _render(_tile(style), content, CALM, cache=cache)
-    _render(_tile(style.model_copy(update={"background": "#102030C0"})), content, CALM, cache=cache)
+    content = _content(Layout.STANDARD)
+    _render(_tile(), content, CALM, cache=cache)
+    _render(_tile(), content, CALM, cache=cache)
     assert cache.builds == 2
     assert len(cache) == 1
 
 
 def test_new_dpi_drops_the_pixmap(app: QApplication) -> None:
-    style = OverlayStyle()
-    tile = _tile(style)
+    tile = _tile()
     cache = RenderCache()
-    content = _content(style, Layout.STANDARD)
+    content = _content(Layout.STANDARD)
     _render(tile, content, CALM, 1.0, cache)
     _render(tile, content, CALM, 2.0, cache)
     assert cache.builds == 2
 
 
 def test_new_size_drops_the_pixmap(app: QApplication) -> None:
-    style = OverlayStyle()
-    tile = _tile(style)
+    tile = _tile()
     cache = RenderCache()
-    content = _content(style, Layout.STANDARD)
-    width, height = tile.width_for(content), tile.height(content)
+    content = _content(Layout.STANDARD)
+    width, height = tile.width_for(), tile.height(content)
     _render(tile, content, CALM, cache=cache, size=(width, height))
     _render(tile, content, CALM, cache=cache, size=(width + 10, height))
     assert cache.builds == 2
 
 
 def test_clear_drops_the_pixmap(app: QApplication) -> None:
-    style = OverlayStyle()
-    tile = _tile(style)
+    tile = _tile()
     cache = RenderCache()
-    content = _content(style, Layout.STANDARD)
+    content = _content(Layout.STANDARD)
     _render(tile, content, CALM, cache=cache)
     cache.clear()
     assert len(cache) == 0
@@ -241,29 +185,12 @@ def test_clear_drops_the_pixmap(app: QApplication) -> None:
 
 def test_moving_reference_line_is_not_static(app: QApplication) -> None:
     """Both graph states are cached once; switching back paints nothing new."""
-    style = OverlayStyle()
-    tile = _tile(style)
+    tile = _tile()
     cache = RenderCache()
-    content = _content(style, Layout.STANDARD)
+    content = _content(Layout.STANDARD)
     for graph in (CALM, MOVING, CALM, MOVING):
         _render(tile, content, graph, cache=cache)
     assert cache.builds == 2
-
-
-@pytest.mark.parametrize("target", [ColorTarget.VALUE_AND_LABEL, ColorTarget.ROW_BACKGROUND])
-def test_tinted_captions_stay_out_of_the_static_layer(
-    app: QApplication, target: ColorTarget
-) -> None:
-    style = OverlayStyle(color_target=target)
-    tile = _tile(style)
-    cache = RenderCache()
-    good = _content(style, Layout.STANDARD, fps=144.0)
-    bad = _content(style, Layout.STANDARD, fps=20.0)
-    size = (tile.width_for(good), tile.height(good))
-    assert tile.static_ops(good, size, CALM) == tile.static_ops(bad, size, CALM)
-    _render(tile, good, CALM, cache=cache, size=size)
-    assert _render(tile, bad, CALM, cache=cache, size=size) == _render(tile, bad, CALM, size=size)
-    assert cache.builds == 1
 
 
 def test_lru_keeps_the_newest_entries() -> None:
@@ -278,92 +205,10 @@ def test_lru_keeps_the_newest_entries() -> None:
         LruCache(0)
 
 
-def test_outline_paths_stop_at_256_entries(app: QApplication) -> None:
-    assert OUTLINE_CACHE_SIZE == 256
-    outline_paths.clear()
-    outline.clear()
-    image = QImage(64, 32, QImage.Format.Format_ARGB32_Premultiplied)
-    painter = QPainter(image)
-    try:
-        painter.setFont(QFont("Segoe UI", 10))
-        for index in range(300):
-            draw_text(
-                painter,
-                2,
-                20,
-                str(index),
-                QColor("white"),
-                TextEffect.OUTLINE,
-                QColor("black"),
-                2,
-                0,
-            )
-    finally:
-        painter.end()
-    assert len(glyph_layouts) == OUTLINE_CACHE_SIZE
-    if REAL_FONTS:
-        # Whole texts come from images; the glyph images stay few (digits only).
-        assert len(text_images) == OUTLINE_CACHE_SIZE
-        assert 0 < len(glyph_images) <= GLYPH_CACHE_SIZE
-    else:
-        # No raw fonts: the whole path is stroked, from the path LRU.
-        assert len(outline_paths) == OUTLINE_CACHE_SIZE
-
-
-@pytest.mark.parametrize("dpr", [1.0, 1.5, 2.0])
-@pytest.mark.parametrize("origin", [(7, 31), (8, 30)])
-def test_cached_outline_image_lands_on_the_device_pixel_of_a_fresh_stroke(
-    app: QApplication, dpr: float, origin: tuple[int, int]
-) -> None:
-    """Glyph outlines land on the device pixels of one ``strokePath`` of the line.
-
-    Where two glyph outlines overlap at an anti-aliased edge a few pixels differ by
-    some levels. Without raw fonts the whole path is stroked: exactly equal.
-    """
-    font = QFont("Segoe UI", 14)
-    font.setWeight(QFont.Weight.DemiBold)
-    x, baseline = origin
-
-    def paint(cached: bool) -> QImage:
-        image = QImage(round(160 * dpr), round(48 * dpr), QImage.Format.Format_ARGB32_Premultiplied)
-        image.setDevicePixelRatio(dpr)
-        image.fill(QColor(40, 80, 120, 200))
-        painter = QPainter(image)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setFont(font)
-        white, black = QColor("white"), QColor("black")
-        if cached:
-            draw_text(painter, x, baseline, "144 FPS", white, TextEffect.OUTLINE, black, 2, 0)
-        else:
-            path = QPainterPath()
-            path.addText(float(x), float(baseline), font, "144 FPS")
-            pen = QPen(black, 2.0)
-            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            painter.strokePath(path, pen)
-            painter.fillPath(path, white)
-        painter.end()
-        return image
-
-    cached, fresh = paint(cached=True), paint(cached=False)
-    differ = 0
-    worst = 0
-    for py in range(cached.height()):
-        for px in range(cached.width()):
-            a, b = cached.pixel(px, py), fresh.pixel(px, py)
-            if a != b:
-                differ += 1
-                worst = max(worst, *(abs((a >> s & 255) - (b >> s & 255)) for s in (0, 8, 16, 24)))
-    if REAL_FONTS:
-        assert differ <= cached.width() * cached.height() // 100
-        assert worst <= 32
-    else:
-        assert differ == 0
-
-
 @pytest.mark.skipif(REAL_FONTS, reason="already the child process")
 @pytest.mark.skipif(not WINDOWS_FONTS.is_dir(), reason="needs the Windows fonts")
 def test_real_fonts() -> None:
-    """Pixel identity and glyph outline placement with real fonts (child pytest)."""
+    """Pixel identity with real fonts (child pytest)."""
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PEEKY_TEST_REAL_FONTS="1")
     env["QT_QPA_FONTDIR"] = str(WINDOWS_FONTS)
     result = subprocess.run(
@@ -376,7 +221,7 @@ def test_real_fonts() -> None:
             "no:cacheprovider",
             __file__,
             "-k",
-            "pixel_identical or device_pixel or stop_at",
+            "pixel_identical",
         ],
         env=env,
         capture_output=True,
@@ -434,10 +279,9 @@ def test_new_reference_frametime_keeps_cached_and_uncached_equal(app: QApplicati
     """M9.1: a fixed reference line always sits at 1 / 1,25 of the height, so another Hz
     keeps the static layer; the series is scaled in the dynamic pass. A moving line is
     dynamic anyway. Either way cached and uncached pixels stay the same."""
-    style = OverlayStyle()
-    tile = _tile(style)
+    tile = _tile()
     cache = RenderCache()
-    content = _content(style, Layout.STANDARD)
+    content = _content(Layout.STANDARD)
     calm = ([5.0] * 60, [False] * 60, 240)  # under the line at 60 and at 144 Hz
     at_60 = _render(tile, content, calm, cache=cache)
     tile.reference_ms = 1000.0 / 144.0

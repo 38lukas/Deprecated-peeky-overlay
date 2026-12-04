@@ -11,11 +11,10 @@ from PySide6.QtWidgets import QApplication
 
 from peeky.capture.router import CaptureStatus
 from peeky.display import MonitorArea, PixelRect
-from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot, Summary
+from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot
 from peeky.overlay import OverlayWindow
 from peeky.overlay.placement import free_position_from, tile_position
-from peeky.recording import BenchmarkBanner, Phase
-from peeky.settings import Corner, FreePosition, Layout, MetricToggles, Settings
+from peeky.settings import Corner, FreePosition, Layout, Settings
 
 
 @pytest.fixture(scope="module")
@@ -70,47 +69,6 @@ def test_overlay_shows_process_and_fps_then_dash_after_one_second(app: QApplicat
     assert not overlay.grab().isNull()
 
 
-def test_banner_countdown_summary_recording_then_live_again(app: QApplication) -> None:
-    frames = FakeFrames()
-    frames.state = CaptureStatus("Game.exe", None)
-    shown: list[BenchmarkBanner | None] = [BenchmarkBanner(Phase.COUNTDOWN, countdown=3)]
-    overlay = OverlayWindow(frame_source=frames, banner_source=lambda _now: shown[0])
-    overlay.refresh()
-    assert overlay.text.process == "Benchmark"
-    assert overlay.text.fps == "3"
-    assert overlay.content.graph is False
-    assert overlay._plan.graph is True  # the saved layout is not replaced
-
-    shown[0] = BenchmarkBanner(
-        Phase.SUMMARY,
-        summary=Summary(
-            duration_s=60.0,
-            avg_fps=100.0,
-            one_percent_low=90.0,
-            point_one_percent_low=None,
-            stutters_per_minute=0.0,
-            bounds=None,
-            max_gpu_temp_c=70.0,
-            max_cpu_temp_c=None,
-        ),
-    )
-    overlay.refresh()
-    assert overlay.text.process == "Benchmark"
-    assert overlay.text.fps == "100"
-
-    shown[0] = BenchmarkBanner(Phase.RECORDING, remaining_s=60.0)
-    overlay.refresh()
-    assert overlay.text.status == "Benchmark · noch 60 s"
-    assert overlay.content.status == "Benchmark · noch 60 s"
-    assert overlay.text.process == "Game.exe"
-
-    shown[0] = None
-    overlay.refresh()
-    assert overlay.text.process == "Game.exe"
-    assert overlay.text.status is None
-    assert overlay.content.graph is True
-
-
 def _rows(overlay: OverlayWindow) -> dict[str, str]:
     return {row.label: row.value for row in overlay.text.frame_rows}
 
@@ -118,12 +76,7 @@ def _rows(overlay: OverlayWindow) -> dict[str, str]:
 def test_frame_rows_lows_stutters_limit(app: QApplication) -> None:
     frames = FakeFrames(capacity=10_000)
     now = [100.0]
-    # The slow frame makes the 1%-low hint true; this test is about the rows.
-    overlay = OverlayWindow(
-        frame_source=frames,
-        clock=lambda: now[0],
-        settings=Settings(hints_enabled=False),
-    )
+    overlay = OverlayWindow(frame_source=frames, clock=lambda: now[0])
     assert _rows(overlay) == {"1%-Low": "—", "0,1%-Low": "—", "Stotterer": "—"}
 
     samples = [FrameSample(i * 0.01, 10.0, gpu_busy_ms=9.8) for i in range(200)]
@@ -199,36 +152,18 @@ def test_layouts_change_height_immediately(app: QApplication) -> None:
         overlay.apply_settings(Settings(layout=layout, overlay_visible=False))
         heights[layout] = overlay.height()
         assert not overlay.grab().isNull()
-    assert heights[Layout.FPS_ONLY] < heights[Layout.COMPACT] < heights[Layout.STANDARD]
-    assert heights[Layout.FPS_ONLY] < heights[Layout.BENCHMARK] < heights[Layout.STANDARD]
+    assert heights[Layout.COMPACT] < heights[Layout.STANDARD]
 
 
-def test_toggles_shrink_standard(app: QApplication) -> None:
-    overlay = OverlayWindow(monitor_provider=no_monitor)
-    full = overlay.height()
-    overlay.apply_settings(
-        Settings(metrics=MetricToggles(graph=False, cpu=False), overlay_visible=False)
-    )
-    assert overlay.height() < full
-    assert overlay.content.graph is False
-    assert [r.key for r in overlay.content.sensor_rows] == ["gpu", "vram", "ram"]
-
-
-def test_opacity_scale_refresh_and_graph_frames(app: QApplication) -> None:
+def test_opacity_and_scale(app: QApplication) -> None:
     overlay = OverlayWindow(monitor_provider=no_monitor)
     assert overlay.windowOpacity() == pytest.approx(0.85, abs=0.01)
     assert overlay.width() == 280
     height = overlay.height()
-    overlay.apply_settings(
-        Settings(
-            opacity=0.5, scale_percent=200, refresh_hz=40, graph_frames=600, overlay_visible=False
-        )
-    )
+    overlay.apply_settings(Settings(opacity=0.5, scale_percent=200, overlay_visible=False))
     assert overlay.windowOpacity() == pytest.approx(0.5, abs=0.01)
     assert overlay.width() == 560
     assert overlay.height() > 1.5 * height
-    assert overlay._timer.interval() == 25
-    assert overlay._frame_state.graph_frames == 600
     assert not overlay.grab().isNull()
 
 
@@ -243,15 +178,15 @@ def test_visibility_from_settings(app: QApplication) -> None:
 
 @pytest.mark.parametrize("corner", list(Corner))
 def test_corner_placement_on_screen(app: QApplication, corner: Corner) -> None:
-    overlay = OverlayWindow(settings=Settings(corner=corner, offset_px=30))
+    overlay = OverlayWindow(settings=Settings(corner=corner))
     size = (overlay.width(), overlay.height())
-    assert (overlay.x(), overlay.y()) == tile_position(SCREEN, size, corner, 30)
+    assert (overlay.x(), overlay.y()) == tile_position(SCREEN, size, corner, 24)
 
 
 def test_free_position_and_bottom_corner_stays_anchored_on_resize(app: QApplication) -> None:
     overlay = OverlayWindow(settings=Settings(free_position=FreePosition(x=1.0, y=0.5)))
     assert overlay.x() == 800 - overlay.width()
-    overlay.apply_settings(Settings(corner=Corner.BOTTOM_LEFT, layout=Layout.FPS_ONLY))
+    overlay.apply_settings(Settings(corner=Corner.BOTTOM_LEFT, layout=Layout.COMPACT))
     assert overlay.y() + overlay.height() == 800 - 24
     overlay.hide()
 
@@ -279,7 +214,7 @@ def drag(overlay: OverlayWindow, by: QPoint) -> None:
 
 
 def test_drag_emits_free_position(app: QApplication) -> None:
-    overlay = OverlayWindow(settings=Settings(click_through=False, layout=Layout.FPS_ONLY))
+    overlay = OverlayWindow(settings=Settings(click_through=False, layout=Layout.COMPACT))
     overlay.show()
     QTest.qWaitForWindowExposed(overlay)
     dragged: list[FreePosition] = []
@@ -295,7 +230,7 @@ def test_drag_emits_free_position(app: QApplication) -> None:
 
 
 def test_drag_off_screen_is_clamped(app: QApplication) -> None:
-    overlay = OverlayWindow(settings=Settings(click_through=False, layout=Layout.FPS_ONLY))
+    overlay = OverlayWindow(settings=Settings(click_through=False, layout=Layout.COMPACT))
     overlay.show()
     QTest.qWaitForWindowExposed(overlay)
     dragged: list[FreePosition] = []
@@ -307,7 +242,7 @@ def test_drag_off_screen_is_clamped(app: QApplication) -> None:
 
 
 def test_click_through_tile_does_not_drag(app: QApplication) -> None:
-    overlay = OverlayWindow(settings=Settings(layout=Layout.FPS_ONLY))
+    overlay = OverlayWindow(settings=Settings(layout=Layout.COMPACT))
     dragged: list[FreePosition] = []
     overlay.position_dragged.connect(dragged.append)
     drag(overlay, QPoint(100, 100))
@@ -327,7 +262,7 @@ def test_follows_target_monitor_and_asks_win32_only_on_change(app: QApplication)
     overlay = OverlayWindow(
         frame_source=frames,
         clock=lambda: 100.0,
-        settings=Settings(corner=Corner.BOTTOM_RIGHT, offset_px=0),
+        settings=Settings(corner=Corner.BOTTOM_RIGHT),
         monitor_provider=provider,
     )
     assert calls == []
@@ -336,7 +271,7 @@ def test_follows_target_monitor_and_asks_win32_only_on_change(app: QApplication)
         overlay.refresh()
     assert calls == [0x42]  # once, on the target change
     # Fullscreen game: the whole screen, not the work area.
-    assert overlay.y() + overlay.height() == 800
+    assert overlay.y() + overlay.height() == 800 - 24
     overlay.check_monitor()  # the 2×/s timer
     assert calls == [0x42, 0x42]
 
@@ -349,48 +284,6 @@ def test_unmatched_monitor_keeps_current_screen(app: QApplication) -> None:
     assert (overlay.x(), overlay.y()) == (24, 24)
 
 
-def test_hint_bubble_grows_the_window_and_hides_after_four_seconds(
-    app: QApplication, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    now = [0.0]
-
-    def snapshot() -> SensorSnapshot:
-        return SensorSnapshot(gpu_temp_c=90.0, timestamp=now[0])
-
-    overlay = OverlayWindow(
-        snapshot_source=snapshot, clock=lambda: now[0], monitor_provider=no_monitor
-    )
-    base = overlay.height()
-    overlay.refresh()
-    assert overlay.bubble_text == "Die GPU ist bei 90 °C."
-    assert overlay.height() > base
-    assert overlay.click_through
-    tile_h = overlay._style.height(overlay.content)
-    sizes: list[tuple[int, int]] = []
-    original = overlay._style.paint_dynamic  # the cached path paints values here
-
-    def spy(painter, content, size, graph):  # type: ignore[no-untyped-def]
-        sizes.append(size)
-        return original(painter, content, size, graph)
-
-    overlay._style.paint_dynamic = spy
-    assert not overlay.grab().isNull()
-    assert sizes[-1] == (overlay.width(), tile_h)
-    assert sizes[-1][1] < overlay.height()
-
-    updates: list[int] = []
-    monkeypatch.setattr(overlay, "update", lambda: updates.append(1))
-    now[0] = 3.9
-    overlay.refresh()
-    assert overlay.bubble_text == "Die GPU ist bei 90 °C."
-    assert updates == []  # still up; the tile text did not change
-    now[0] = 4.0
-    overlay.refresh()
-    assert overlay.bubble_text is None
-    assert overlay.height() == base
-    assert updates == [1]
-
-
 def test_level_change_repaints_when_the_string_stays(
     app: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -398,7 +291,6 @@ def test_level_change_repaints_when_the_string_stays(
     overlay = OverlayWindow(
         snapshot_source=lambda: current[0],
         clock=lambda: 1.0,
-        settings=Settings(hints_enabled=False),
         monitor_provider=no_monitor,
     )
     assert "80 °C" in overlay.text.rows[1].value
@@ -410,30 +302,6 @@ def test_level_change_repaints_when_the_string_stays(
     overlay.refresh()
     assert "80 °C" in overlay.text.rows[1].value
     assert updates == [1]
-
-
-def test_stale_temperature_does_not_hint(app: QApplication) -> None:
-    snapshot = SensorSnapshot(gpu_temp_c=100.0, timestamp=0.0)
-    overlay = OverlayWindow(
-        snapshot_source=lambda: snapshot, clock=lambda: 10.0, monitor_provider=no_monitor
-    )
-    overlay.refresh()
-    assert overlay.bubble_text is None
-
-
-def test_on_target_fires_only_when_the_name_changes(app: QApplication) -> None:
-    frames = FakeFrames()
-    seen: list[str | None] = []
-    overlay = OverlayWindow(frame_source=frames, clock=lambda: 100.0, monitor_provider=no_monitor)
-    overlay.set_on_target(seen.append)
-    overlay.refresh()
-    assert seen == []
-    frames.state = CaptureStatus("Game.exe", None)
-    overlay.refresh()
-    overlay.refresh()
-    frames.state = CaptureStatus(None, None)
-    overlay.refresh()
-    assert seen == ["Game.exe", None]
 
 
 def test_monitor_timer_runs_twice_per_second(app: QApplication) -> None:
@@ -491,80 +359,15 @@ def test_wheel_does_nothing_while_click_through(app: QApplication) -> None:
     assert not overlay._scale_timer.isActive()
 
 
-def test_bar_window_width_follows_width_for(app: QApplication) -> None:
-    overlay = OverlayWindow(settings=Settings(layout=Layout.BAR), monitor_provider=no_monitor)
-    screen_w = overlay.screen().geometry().width()
-    expected = overlay._style.width_for(overlay.content, max_width=screen_w)
-    assert overlay.width() == expected
-    assert overlay.width() != 280
-    assert not overlay.grab().isNull()
-
-
-def test_bar_with_fixed_width_is_not_cut_to_280(app: QApplication) -> None:
-    from peeky.settings import OverlayStyle, WidthMode
-
-    fixed = OverlayStyle(width_mode=WidthMode.FIXED, width_px=280)
-    overlay = OverlayWindow(
-        settings=Settings(layout=Layout.BAR, style=fixed), monitor_provider=no_monitor
-    )
-    auto = OverlayWindow(
-        settings=Settings(
-            layout=Layout.BAR, style=fixed.model_copy(update={"width_mode": WidthMode.AUTO})
-        ),
-        monitor_provider=no_monitor,
-    )
-    assert overlay.width() > 280
-    assert overlay.width() == auto.width()
-    standard = OverlayWindow(settings=Settings(style=fixed), monitor_provider=no_monitor)
-    assert standard.width() == 280
-
-
-def test_wide_bar_is_capped_to_the_screen(app: QApplication) -> None:
-    overlay = OverlayWindow(
-        settings=Settings(layout=Layout.BAR, scale_percent=200), monitor_provider=no_monitor
-    )
-    screen_w = overlay.screen().geometry().width()
-    wanted = overlay._style.width_for(overlay.content)
-    assert overlay.width() == min(wanted, screen_w)
+def test_tile_is_capped_to_a_narrow_screen(app: QApplication) -> None:
+    overlay = OverlayWindow(monitor_provider=no_monitor)
     overlay._area = PixelRect(0, 0, 200, 800)  # a narrow monitor
     overlay._resize()
     assert overlay.width() == 200
-    assert overlay._style.bar_line(overlay.content, 200).endswith("…")
-
-
-def test_flash_text_shows_the_name_for_one_and_a_half_seconds(app: QApplication) -> None:
-    now = [10.0]
-    overlay = OverlayWindow(clock=lambda: now[0], monitor_provider=no_monitor)
-    base = overlay.height()
-    overlay.flash_text("Minimal", seconds=1.5)
-    assert overlay.flash == "Minimal"
-    assert overlay.text.status == "Minimal"
-    assert overlay.content.status == "Minimal"
-    assert overlay.height() > base
     assert not overlay.grab().isNull()
 
-    # A new look (the controller applies it first) keeps the flash.
-    overlay.apply_settings(overlay.settings.model_copy(update={"opacity": 0.9}))
-    assert overlay.text.status == "Minimal"
 
-    now[0] = 11.4
-    overlay.refresh()
-    assert overlay.text.status == "Minimal"
-    now[0] = 11.5
-    overlay.refresh()
-    assert overlay.flash is None
-    assert overlay.text.status is None
-    assert overlay.height() == base
-
-
-def test_flash_does_not_hide_the_recording_status(app: QApplication) -> None:
-    banner = BenchmarkBanner(Phase.RECORDING, remaining_s=30.0)
-    overlay = OverlayWindow(banner_source=lambda _now: banner, monitor_provider=no_monitor)
-    overlay.flash_text("Neon")
-    assert overlay.text.status == "Benchmark · noch 30 s"
-
-
-# --- M9.1 refresh rate, M9.3/M9.4 display hints ----------------------------------------
+# --- M9.1 refresh rate ------------------------------------------------------------------
 
 
 def any_monitor(_hwnd: int) -> MonitorArea | None:
@@ -618,140 +421,3 @@ def test_refresh_rate_survives_new_settings_and_scale(app: QApplication) -> None
     assert overlay._style.reference_ms == pytest.approx(1000 / 240)
     overlay.set_scale(150)
     assert overlay._style.reference_ms == pytest.approx(1000 / 240)
-
-
-def test_fps_colour_relative_to_the_real_hz(app: QApplication) -> None:
-    from peeky.overlay.thresholds import Level
-    from peeky.settings import OverlayStyle
-
-    frames = FakeFrames(capacity=400)
-    now = [100.0]
-    t = 0.0
-    for _ in range(300):  # 100 FPS
-        t += 0.01
-        frames.ring.append(FrameSample(t, 10.0))
-    frames.state = CaptureStatus("Game.exe", now[0], target_hwnd=0x42)
-    style = OverlayStyle(fps_relative_to_hz=True)
-    hz = [60]
-    overlay = OverlayWindow(
-        frame_source=frames,
-        clock=lambda: now[0],
-        settings=Settings(style=style, hints_enabled=False),
-        monitor_provider=any_monitor,
-        refresh_provider=lambda _h: hz[0],
-    )
-    overlay.refresh()
-    assert overlay.text.fps_level is Level.GOOD  # 100 ≥ 95 % of 60
-    hz[0] = 144
-    overlay.check_monitor()
-    overlay.refresh()
-    assert overlay.text.fps_level is Level.WARN  # 100 < 95 % of 144
-
-
-def _vsync_frames(frames: FakeFrames, count: int, mode: str | None = None) -> None:
-    t = 0.0
-    for _ in range(count):
-        t += 1 / 144
-        frames.ring.append(FrameSample(t, 1000 / 144, sync_interval=1, present_mode=mode))
-
-
-def test_vsync_hint_from_the_ring_at_most_once_per_second(app: QApplication) -> None:
-    frames = FakeFrames(capacity=400)
-    now = [100.0]
-    _vsync_frames(frames, 300)
-    frames.state = CaptureStatus("Game.exe", now[0], target_hwnd=0x42)
-    overlay = OverlayWindow(
-        frame_source=frames,
-        clock=lambda: now[0],
-        settings=Settings(hint_temp=False),
-        monitor_provider=any_monitor,
-        refresh_provider=lambda _h: 144,
-    )
-    overlay.refresh()
-    assert overlay.bubble_text == "VSync ist an – FPS sind auf die Hz begrenzt"
-    evaluations = overlay._display.evaluations
-    for _ in range(10):  # ten ticks inside the same second
-        now[0] += 0.05
-        frames.state = CaptureStatus("Game.exe", now[0], target_hwnd=0x42)
-        overlay.refresh()
-    assert overlay._display.evaluations == evaluations
-    status = overlay.display_status
-    assert status.vsync is not None and status.vsync.on
-    assert status.refresh_hz == 144
-    assert status.target == "Game.exe"
-
-
-def test_vsync_switch_off_keeps_quiet(app: QApplication) -> None:
-    frames = FakeFrames(capacity=400)
-    _vsync_frames(frames, 300)
-    frames.state = CaptureStatus("Game.exe", 100.0, target_hwnd=0x42)
-    overlay = OverlayWindow(
-        frame_source=frames,
-        clock=lambda: 100.0,
-        settings=Settings(hint_vsync=False),
-        monitor_provider=any_monitor,
-        refresh_provider=lambda _h: 144,
-    )
-    overlay.refresh()
-    assert overlay.bubble_text is None
-
-
-def test_exclusive_fullscreen_hint_and_log(app: QApplication) -> None:
-    from loguru import logger
-
-    messages: list[str] = []
-    handler = logger.add(messages.append, level="INFO")
-    frames = FakeFrames(capacity=400)
-    now = [100.0]
-    t = 0.0
-    for _ in range(300):
-        t += 0.005
-        frames.ring.append(FrameSample(t, 5.0, present_mode="Hardware: Legacy Flip"))
-    frames.state = CaptureStatus("Game.exe", now[0], target_hwnd=0x42)
-    try:
-        overlay = OverlayWindow(
-            frame_source=frames,
-            clock=lambda: now[0],
-            monitor_provider=any_monitor,
-            refresh_provider=lambda _h: 144,
-        )
-        overlay.refresh()
-        now[0] += 2.0
-        frames.state = CaptureStatus("Game.exe", now[0], target_hwnd=0x42)
-        overlay.refresh()
-    finally:
-        logger.remove(handler)
-    assert overlay.bubble_text is not None
-    assert overlay.bubble_text.startswith("Exklusives Vollbild")
-    assert overlay.display_status.exclusive is True
-    assert overlay.display_status.present_mode == "Hardware: Legacy Flip"
-    logged = [m for m in messages if "exclusive fullscreen" in m]
-    assert len(logged) == 1  # once per change of the guess, not per evaluation
-    assert "Hardware: Legacy Flip" in logged[0]
-
-
-def test_presentmon_lost_hint(app: QApplication) -> None:
-    frames = FakeFrames()
-    frames.state = CaptureStatus(None, None, presentmon_lost=True)
-    overlay = OverlayWindow(frame_source=frames, clock=lambda: 5.0, monitor_provider=any_monitor)
-    overlay.refresh()
-    assert overlay.bubble_text == "PresentMon läuft nicht mehr – keine FPS"
-    assert overlay.display_status.presentmon_lost
-
-
-def test_on_window_fires_when_the_target_window_changes(app: QApplication) -> None:
-    frames = FakeFrames()
-    seen: list[int | None] = []
-    overlay = OverlayWindow(
-        frame_source=frames,
-        clock=lambda: 100.0,
-        monitor_provider=any_monitor,
-        refresh_provider=lambda _h: None,
-    )
-    overlay.set_on_window(seen.append)
-    frames.state = CaptureStatus("Game.exe", None, target_hwnd=0x42)
-    overlay.refresh()
-    overlay.refresh()
-    frames.state = CaptureStatus("Game.exe", None, target_hwnd=None)
-    overlay.refresh()
-    assert seen == [0x42, None]

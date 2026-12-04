@@ -12,12 +12,7 @@ from PySide6.QtWidgets import QApplication
 from peeky.app.controller import AppController
 from peeky.app.logs import setup_logging
 from peeky.capture import FrameCapture
-from peeky.dialogs import (
-    DisplayCheckHost,
-    SessionsDialogHost,
-    SettingsDialogHost,
-    open_first_run,
-)
+from peeky.dialogs import SessionsDialogHost, SettingsDialogHost
 from peeky.hotkeys import HotkeyManager, HotkeyWindow
 from peeky.overlay import OverlayWindow
 from peeky.recording import SessionDatabase, SessionRecorder, sessions_db_path
@@ -44,7 +39,7 @@ def main() -> None:
     settings = store.settings
     logger.info("Settings from {}", store.path)
 
-    sensor_thread = SensorThread(interval_s=settings.sensor_interval_ms / 1000)
+    sensor_thread = SensorThread()
     sensor_thread.start()
     app.aboutToQuit.connect(sensor_thread.stop)
 
@@ -52,7 +47,7 @@ def main() -> None:
     recorder = SessionRecorder(database, sensor_thread.snapshot)
     recorder.start()
 
-    frame_capture = FrameCapture(pinned_name=settings.pinned_process, frame_sink=recorder)
+    frame_capture = FrameCapture(frame_sink=recorder)
     frame_capture.start()
     # Stop the reader before the final flush, so nothing is offered while it runs.
     app.aboutToQuit.connect(frame_capture.stop)
@@ -65,26 +60,15 @@ def main() -> None:
         store,
         overlay,
         capture=frame_capture,
-        sensors=sensor_thread,
         quit_app=app.quit,
         recorder=recorder,
-        sessions=database,
     )
-    # The overlay exists first; the benchmark banner is wired once the controller does.
-    overlay.set_banner_source(controller.overlay_banner)
-    overlay.set_on_target(controller.on_target)
-    overlay.set_on_window(controller.on_target_window)
-    controller.set_display_source(lambda: overlay.display_status)
-    # A window Peeky made borderless gets its frame back when Peeky ends (M9.2).
-    app.aboutToQuit.connect(controller.restore_all)
     overlay.position_dragged.connect(controller.on_position_dragged)
     overlay.scale_changed.connect(controller.on_scale_changed)
     settings_dialog = SettingsDialogHost(controller)
     controller.set_settings_opener(settings_dialog.open)
     sessions_dialog = SessionsDialogHost(database)
     controller.set_sessions_opener(sessions_dialog.open)
-    display_check = DisplayCheckHost(controller)
-    controller.set_display_check_opener(display_check.open)
 
     tray = PeekyTray(controller)
     tray.sync(settings)
@@ -102,7 +86,6 @@ def main() -> None:
         logger.info("Overlay shown at ({}, {})", overlay.x(), overlay.y())
     else:
         logger.info("Overlay hidden by settings; Ctrl+Shift+F9 or the tray shows it")
-    open_first_run(controller, settings_dialog)
 
     sys.exit(app.exec())
 

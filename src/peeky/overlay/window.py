@@ -1,14 +1,10 @@
 """Overlay window: timer, settings, placement, dragging (M3, M4.4, M4.5).
 
-A QTimer (``Settings.refresh_hz``, default 20 Hz) pulls the newest sensor snapshot and
-frames and repaints only when the text changed, new frames arrived for a visible graph,
-or the hint bubble appeared or expired. The same tick asks the optional benchmark
-banner and may draw the countdown, a status line or the session summary. That layout
-is temporary: the saved plan stays put. A hint bubble is extra height under the tile,
-painted in the same ``paintEvent``. No second timer and no Qt signal per frame.
+A QTimer (``REFRESH_HZ``, 20 Hz) pulls the newest sensor snapshot and
+frames and repaints only when the text changed or new frames arrived for a visible
+graph. No second timer and no Qt signal per frame.
 When the tile is not click-through, Ctrl+wheel changes the scale immediately and
-``scale_changed`` fires 500 ms after the last notch. ``flash_text`` shows a short text
-(the theme name after Ctrl+Shift+F6) as the status line; the same tick takes it down.
+``scale_changed`` fires 500 ms after the last notch.
 The tile is as wide as ``TileStyle.width_for``, capped to the width of its screen area.
 ``FrameState`` computes the frame values, ``layouts`` decides what the layout shows,
 ``tile`` measures and paints it.
@@ -23,12 +19,7 @@ Without a target (or if no screen matches) the tile stays on the screen it is on
 Refresh rate (M9.1): the same check asks ``refresh_provider`` (``display.refresh_rate_hz``)
 for the Hz of the target's monitor. Without a target, or when Win32 knows no rate, the
 Qt screen's ``refreshRate()`` is the fallback, else ``None`` (60 Hz reference). The graph's
-reference line sits at ``reference_frametime_ms(hz)``, and the FPS colour "relativ zur
-Bildwiederholrate" uses the same Hz.
-
-Display (M9.3, M9.4): ``DisplayWatch`` reads the ring at most once per second for VSync
-and the present mode; the hint sample carries both flags and ``presentmon_lost``.
-``display_status`` gives the display check (M9.5) the current picture.
+reference line sits at ``reference_frametime_ms(hz)``.
 
 Painting (M8.9): ``RenderCache`` keeps the static layer of the tile as a pixmap; a
 new area or another screen drops it. ``PaintTimer`` measures every ``paintEvent``
@@ -39,17 +30,14 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import replace
 from typing import Protocol
 
-from loguru import logger
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QMouseEvent, QPainter, QPaintEvent, QScreen, QWheelEvent
 from PySide6.QtWidgets import QWidget
 
 from peeky.capture.router import CaptureStatus
 from peeky.display import (
-    DEFAULT_REFRESH_HZ,
     MonitorArea,
     PixelRect,
     ScreenInfo,
@@ -59,15 +47,10 @@ from peeky.display import (
 )
 from peeky.display.monitor import monitor_area
 from peeky.display.refresh import refresh_rate_hz
-from peeky.metrics import DisplayStatus, DisplayWatch, FrameSample, RingBuffer, SensorSnapshot
-from peeky.notify import HintSample, HintSession
-from peeky.overlay.bubble import extra_height, paint_bubble
+from peeky.metrics import FrameSample, RingBuffer, SensorSnapshot
 from peeky.overlay.coloring import apply_levels
-from peeky.overlay.frame_state import FrameState
+from peeky.overlay.frame_state import GRAPH_FRAMES, REFRESH_HZ, FrameState
 from peeky.overlay.layouts import (
-    COUNTDOWN_PLAN,
-    SUMMARY_PLAN,
-    LayoutPlan,
     TileContent,
     layout_plan,
     stepped_scale,
@@ -76,24 +59,18 @@ from peeky.overlay.layouts import (
 )
 from peeky.overlay.placement import free_position_from, tile_position
 from peeky.overlay.render_cache import PaintTimer, RenderCache
-from peeky.overlay.style import resolve_style
-from peeky.overlay.text import (
-    FrameStats,
-    OverlayText,
-    countdown_text,
-    is_stale,
-    overlay_text,
-    recording_status,
-    summary_text,
-)
-from peeky.overlay.thresholds import Level
+from peeky.overlay.text import FrameStats, OverlayText, is_stale, overlay_text
+from peeky.overlay.thresholds import Level, Thresholds
 from peeky.overlay.tile import TileStyle
-from peeky.recording.benchmark import BenchmarkBanner, Phase
 from peeky.settings import FreePosition, Settings
 
 MONITOR_CHECK_MS = 500
 SCALE_SAVE_DELAY_MS = 500
 _WHEEL_NOTCH = 120  # angleDelta units per wheel notch
+_THRESHOLDS = Thresholds()  # fixed; not a setting
+_GPU_BAD_C = 83  # red temperature step (M8.4)
+_CPU_BAD_C = 90
+_OFFSET_PX = 24  # distance of the tile from its corner
 
 _BASE_FLAGS = (
     Qt.WindowType.FramelessWindowHint
@@ -138,7 +115,6 @@ class OverlayWindow(QWidget):
         clock: Callable[[], float] = time.monotonic,
         settings: Settings | None = None,
         monitor_provider: Callable[[int], MonitorArea | None] = monitor_area,
-        banner_source: Callable[[float], BenchmarkBanner | None] | None = None,
         paint_timer: PaintTimer | None = None,
         refresh_provider: Callable[[int], int | None] = refresh_rate_hz,
     ) -> None:
@@ -160,34 +136,23 @@ class OverlayWindow(QWidget):
         self._monitor_provider = monitor_provider
         self._refresh_provider = refresh_provider
         self._refresh_hz: float | None = None
-        self._monitor_name: str | None = None
-        self._display = DisplayWatch()
-        self._presentmon_lost = False
-        self._banner_source = banner_source
         self._settings = settings or Settings()
         # Frame state, touched only by the UI timer.
-        self._frame_state = FrameState(self._settings.graph_frames, self._settings.refresh_hz)
+        self._frame_state = FrameState()
         self._graph_frametimes: tuple[float, ...] = ()
         self._graph_stutters: tuple[bool, ...] = ()
         self._new_frames = False
         self._target_hwnd: int | None = None
-        self._on_window: Callable[[int | None], None] | None = None
         self._area: PixelRect | None = None  # logical rect the tile is placed in
         self._free_position: FreePosition | None = None
         self._drag_offset: QPoint | None = None
-        self._on_target: Callable[[str | None], None] | None = None
-        self._target_name: str | None = None
-        self._hints = HintSession()
-        self._bubble_text: str | None = None
-        self._hint_sample = HintSample()
         self._levels: dict[str, Level] = {}
-        self._flash: str | None = None
-        self._flash_until = 0.0
         self._render_cache = RenderCache()
         self._paint_timer = paint_timer or PaintTimer()
         self._screen_name: str | None = None
 
         self._timer = QTimer(self)
+        self._timer.setInterval(round(1000 / REFRESH_HZ))
         self._timer.timeout.connect(self.refresh)
         self._monitor_timer = QTimer(self)
         self._monitor_timer.setInterval(MONITOR_CHECK_MS)
@@ -220,57 +185,10 @@ class OverlayWindow(QWidget):
         return self._refresh_hz
 
     @property
-    def display_status(self) -> DisplayStatus:
-        """Target, monitor, Hz, FPS, VSync and fullscreen guess for the display check."""
-        sample = self._hint_sample
-        return DisplayStatus(
-            target=sample.target,
-            hwnd=self._target_hwnd,
-            monitor=self._monitor_name,
-            refresh_hz=self._refresh_hz,
-            fps=sample.live_fps,
-            vsync=self._display.vsync,
-            present_mode=self._display.present_mode,
-            exclusive=self._display.exclusive,
-            presentmon_lost=self._presentmon_lost,
-        )
-
-    @property
     def click_through(self) -> bool:
         return bool(self.windowFlags() & Qt.WindowType.WindowTransparentForInput)
 
     # --- settings -------------------------------------------------------------------
-
-    @property
-    def bubble_text(self) -> str | None:
-        return self._bubble_text
-
-    def set_banner_source(self, source: Callable[[float], BenchmarkBanner | None] | None) -> None:
-        """Asked on every refresh with the overlay clock. ``None`` clears the benchmark."""
-        self._banner_source = source
-
-    @property
-    def flash(self) -> str | None:
-        """The short text on the tile right now, or ``None``."""
-        return self._flash
-
-    def flash_text(self, text: str, seconds: float = 1.5) -> None:
-        """Show ``text`` small in the tile for ``seconds``, then the normal tile again.
-
-        It takes the status line unless a recording already uses it. No timer of its
-        own: the refresh tick compares the overlay clock with the end time.
-        """
-        self._flash = text
-        self._flash_until = self._clock() + seconds
-        self.refresh()
-
-    def set_on_target(self, callback: Callable[[str | None], None] | None) -> None:
-        """Called from ``refresh`` when ``CaptureStatus.target_name`` changes. Not a signal."""
-        self._on_target = callback
-
-    def set_on_window(self, callback: Callable[[int | None], None] | None) -> None:
-        """Called from ``refresh`` when the target's window handle changes (M9.2)."""
-        self._on_window = callback
 
     def apply_settings(self, settings: Settings) -> None:
         """Apply all display settings at once, including visibility. Takes effect now."""
@@ -280,17 +198,11 @@ class OverlayWindow(QWidget):
         self._settings = settings
         self._free_position = settings.free_position
         self._levels = {}
-        self._plan = layout_plan(settings.layout, settings.metrics, settings.style.metric_order)
-        self._style = TileStyle(
-            tile_metrics(settings.scale_percent),
-            resolve_style(settings.style, settings.scale_percent),
-        )
+        self._plan = layout_plan(settings.layout)
+        self._style = TileStyle(tile_metrics(settings.scale_percent))
         self._style.reference_ms = reference_frametime_ms(self._refresh_hz)
-        self._frame_state.configure(settings.graph_frames, settings.refresh_hz)
-        self._timer.setInterval(round(1000 / settings.refresh_hz))
         self.setWindowOpacity(settings.opacity)
-        now = self._clock()
-        self._text = self._with_flash(self._current_text(now), now)
+        self._text = self._current_text()
         self._content = tile_content(self._text, self._plan)
         self._resize()
         self.check_monitor(force=True)
@@ -321,124 +233,44 @@ class OverlayWindow(QWidget):
     # --- timer ----------------------------------------------------------------------
 
     def refresh(self) -> None:
-        """Pull the newest data; repaint if text, graph, levels or the bubble changed.
+        """Pull the newest data; repaint if text, graph or levels changed.
 
-        An expired bubble is taken down on this tick even when the tile text and the
-        graph did not change. That check happens before the early return. A colour
-        level lives on the text, so a level change repaints when the strings did not.
+        A colour level lives on the text, so a level change repaints when the strings
+        did not.
         """
         hwnd_before = self._target_hwnd
-        now = self._clock()
-        self._notify_target()
-        banner = self._banner_source(now) if self._banner_source is not None else None
-        text, plan = self._with_banner(banner, self._current_text(now))
-        text = self._with_flash(text, now)
+        text = self._current_text()
         if self._target_hwnd != hwnd_before:
             self.check_monitor()
-            if self._on_window is not None:
-                self._on_window(self._target_hwnd)
-        view = self._hints.update(now, self._hint_sample, self._settings)
-        self._bubble_text = view.text or None
-        new_frames = self._new_frames and plan.graph
-        if text == self._text and not new_frames and not view.changed:
+        new_frames = self._new_frames and self._plan.graph
+        if text == self._text and not new_frames:
             return
         self._text = text
-        self._content = tile_content(text, plan)
+        self._content = tile_content(text, self._plan)
         if (self._tile_width(), self._window_height()) != (self.width(), self.height()):
             self._resize()
         self.update()
 
-    def _with_flash(self, text: OverlayText, now: float) -> OverlayText:
-        """``text`` with the flash text as status line while it lasts."""
-        if self._flash is not None and now >= self._flash_until:
-            self._flash = None
-        if self._flash is None or text.status is not None:
-            return text
-        return replace(text, status=self._flash)
-
-    def _notify_target(self) -> None:
-        name = None if self._frame_source is None else self._frame_source.status().target_name
-        if name == self._target_name:
-            return
-        self._target_name = name
-        if self._on_target is not None:
-            self._on_target(name)
-
-    def _with_banner(
-        self, banner: BenchmarkBanner | None, live: OverlayText
-    ) -> tuple[OverlayText, LayoutPlan]:
-        """Live text plus the saved plan, or the temporary benchmark view.
-
-        The saved plan (``self._plan``) is not replaced, so the next idle refresh
-        draws the user's layout again.
-        """
-        if banner is None or banner.phase is Phase.IDLE:
-            return live, self._plan
-        if banner.phase is Phase.COUNTDOWN and banner.countdown is not None:
-            return countdown_text(banner.countdown), COUNTDOWN_PLAN
-        if banner.phase is Phase.RECORDING:
-            remaining = 0.0 if banner.remaining_s is None else banner.remaining_s
-            return replace(live, status=recording_status(remaining)), self._plan
-        if banner.phase is Phase.SUMMARY and banner.summary is not None:
-            style = self._settings.style
-            return summary_text(
-                banner.summary, label_style=style.label_style, show_units=style.show_units
-            ), SUMMARY_PLAN
-        return live, self._plan
-
-    def _current_text(self, now: float | None = None) -> OverlayText:
-        if now is None:
-            now = self._clock()
+    def _current_text(self) -> OverlayText:
+        now = self._clock()
         process: str | None = None
         fps: float | None = None
         stats: FrameStats | None = None
-        minute_fps: float | None = None
         snapshot = self._snapshot_source()
         source = self._frame_source
         if source is not None:
             status = source.status()
             process = status.target_name
             self._target_hwnd = status.target_hwnd
-            self._presentmon_lost = status.presentmon_lost
             update = self._frame_state.update(status, source.ring, now)
             fps, stats = update.fps, update.stats
-            minute_fps = update.minute_fps
             self._new_frames = update.new_frames
             self._graph_frametimes = update.graph_frametimes
             self._graph_stutters = update.graph_stutters
-            # At most once per second; a skipped tick does not copy the ring.
-            flipped = self._display.update(now, process, source.ring.latest, self._refresh_hz)
-            if flipped is not None:
-                _log_fullscreen_guess(process, flipped, self._display.present_mode)
-        # VSync and fullscreen only count while the game presents (live FPS shown).
-        presenting = fps is not None
-        vsync = self._display.vsync
-        # A sensor reading older than 3 s is missing for hints. The tile does the same.
+        # A sensor reading older than 3 s is missing for the colour levels, as on the tile.
         stale = is_stale(snapshot, now)
         low = None if stats is None else stats.one_percent_low
-        self._hint_sample = HintSample(
-            target=process,
-            live_fps=fps,
-            one_percent_low=low,
-            minute_fps=minute_fps,
-            gpu_temp_c=None if stale else snapshot.gpu_temp_c,
-            cpu_temp_c=None if stale else snapshot.cpu_temp_c,
-            gpu_load_percent=None if stale else snapshot.gpu_load_percent,
-            gpu_clock_mhz=None if stale else snapshot.gpu_clock_mhz,
-            vsync=presenting and vsync is not None and vsync.on,
-            exclusive_fullscreen=presenting and self._display.exclusive is True,
-            presentmon_lost=self._presentmon_lost,
-        )
-        look = self._settings.style
-        text = overlay_text(
-            snapshot,
-            now=now,
-            process=process,
-            fps=fps,
-            frames=stats,
-            label_style=look.label_style,
-            show_units=look.show_units,
-        )
+        text = overlay_text(snapshot, now=now, process=process, fps=fps, frames=stats)
         stutters = None if stats is None else stats.stutters_per_minute
         text, self._levels = apply_levels(
             text,
@@ -447,11 +279,10 @@ class OverlayWindow(QWidget):
             stutters_per_minute=None if stutters is None else float(stutters),
             gpu_temp_c=None if stale else snapshot.gpu_temp_c,
             cpu_temp_c=None if stale else snapshot.cpu_temp_c,
-            style=look,
-            gpu_bad_c=self._settings.gpu_temp_limit_c,
-            cpu_bad_c=self._settings.cpu_temp_limit_c,
+            thresholds=_THRESHOLDS,
+            gpu_bad_c=_GPU_BAD_C,
+            cpu_bad_c=_CPU_BAD_C,
             previous=self._levels,
-            refresh_hz=self._refresh_hz or DEFAULT_REFRESH_HZ,
         )
         return text
 
@@ -475,10 +306,6 @@ class OverlayWindow(QWidget):
             rect = placement_rect(screen_info(shown_on), covers_monitor=False)
         hz = self._refresh_provider(hwnd) if hwnd else None
         self._set_refresh_hz(hz if hz else _screen_hz(shown_on))
-        name = area.device if area is not None else ""
-        if not name and shown_on is not None:
-            name = shown_on.name()
-        self._monitor_name = name or None
         screen = self.screen()
         screen_name = screen.name() if screen is not None else None
         if screen_name != self._screen_name:
@@ -491,7 +318,7 @@ class OverlayWindow(QWidget):
             self._resize()  # the width is capped to the area
 
     def _set_refresh_hz(self, hz: float | None) -> None:
-        """New Hz: move the graph's reference line and recolour on the next tick."""
+        """New Hz: move the graph's reference line."""
         if hz == self._refresh_hz:
             return
         self._refresh_hz = hz
@@ -506,19 +333,19 @@ class OverlayWindow(QWidget):
             self._area,
             (self.width(), self.height()),
             s.corner,
-            s.offset_px,
+            _OFFSET_PX,
             self._free_position,
         )
         if (x, y) != (self.x(), self.y()):
             self.move(x, y)
 
     def _tile_width(self) -> int:
-        """``width_for`` the shown content, never wider than the screen area."""
+        """``width_for``, never wider than the screen area."""
         max_width = self._area.w if self._area is not None else None
-        return self._style.width_for(self._content, max_width=max_width)
+        return self._style.width_for(max_width=max_width)
 
     def _window_height(self) -> int:
-        return self._style.height(self._content) + extra_height(self._style, self._bubble_text)
+        return self._style.height(self._content)
 
     def _resize(self) -> None:
         self.setFixedSize(self._tile_width(), self._window_height())
@@ -587,9 +414,7 @@ class OverlayWindow(QWidget):
         if scale_percent != self._settings.scale_percent:
             settings = self._settings.model_copy(update={"scale_percent": scale_percent})
             self._settings = settings
-            self._style = TileStyle(
-                tile_metrics(scale_percent), resolve_style(settings.style, scale_percent)
-            )
+            self._style = TileStyle(tile_metrics(scale_percent))
             self._style.reference_ms = reference_frametime_ms(self._refresh_hz)
             self._resize()
             self.update()
@@ -604,13 +429,9 @@ class OverlayWindow(QWidget):
         started = self._paint_timer.start()
         painter = QPainter(self)
         try:
-            graph = (self._graph_frametimes, self._graph_stutters, self._frame_state.graph_frames)
-            # The tile keeps its measured size. The bubble is extra height under it, so
-            # ``paint`` must not see the grown window or it would stretch the tile.
-            tile = (self._tile_width(), self._style.height(self._content))
+            graph = (self._graph_frametimes, self._graph_stutters, GRAPH_FRAMES)
+            tile = (self._tile_width(), self._window_height())
             self._render_cache.paint(painter, self._style, self._content, tile, graph)
-            if self._bubble_text:
-                paint_bubble(painter, self._style, self._bubble_text, tile[1], tile[0])
         finally:
             painter.end()
         self._paint_timer.stop(started)
@@ -622,13 +443,3 @@ def _screen_hz(screen: QScreen | None) -> float | None:
         return None
     hz = screen.refreshRate()
     return hz if hz > 0 else None
-
-
-def _log_fullscreen_guess(target: str | None, exclusive: bool, mode: str | None) -> None:
-    """M9.4: the heuristic is noted in the log each time its guess changes."""
-    if exclusive:
-        logger.info(
-            "{}: likely exclusive fullscreen (present mode {}); overlay not visible", target, mode
-        )
-    else:
-        logger.info("{}: not exclusive fullscreen (present mode {})", target, mode)
